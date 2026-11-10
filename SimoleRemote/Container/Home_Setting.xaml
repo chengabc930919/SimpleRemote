@@ -21,6 +21,10 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="26" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="26" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="26" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <TextBlock
                 Grid.Row="1"
@@ -251,6 +255,197 @@
                     Content="重置"
                     FontSize="14"
                     Style="{StaticResource MetroFlatButton}" />
+            </Grid>
+
+            <!--  常用本地目录（全局，与服务器无关）  -->
+            <TextBlock
+                Grid.Row="8"
+                Grid.ColumnSpan="2"
+                Margin="10,3,0,2"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                FontSize="16"
+                Text="常用本地目录"
+                TextWrapping="Wrap" />
+            <Separator
+                Grid.Row="8"
+                Grid.Column="1"
+                Grid.ColumnSpan="3"
+                Margin="30,0,10,0"
+                Background="#FFE4E4E7" />
+
+            <Grid
+                x:Name="PART_LocalDirs"
+                Grid.Row="9"
+                Grid.Column="1"
+                Grid.ColumnSpan="3"
+                Margin="0,0,10,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="80" />
+                    <ColumnDefinition Width="440" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock
+                    Grid.Row="0"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    Margin="0,0,0,6"
+                    FontSize="12"
+                    Foreground="#FF888888"
+                    TextWrapping="Wrap"
+                    Text="这里是这台电脑的常用目录，与连接哪台服务器无关（远程常用目录在各自的服务器设置里配）。文件页本地路径下拉框会列出这些目录。" />
+
+                <ListBox
+                    x:Name="List_LocalDirs"
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Height="126"
+                    FontSize="12"
+                    SelectionMode="Single" />
+
+                <StackPanel
+                    Grid.Row="1"
+                    Grid.Column="2"
+                    Margin="8,0,0,0">
+                    <Button
+                        x:Name="PART_LocalDir_Browse"
+                        Width="96"
+                        Height="24"
+                        Click="PART_LocalDir_Browse_Click"
+                        Content="浏览添加"
+                        FontSize="12"
+                        ToolTip="打开文件夹对话框选择目录" />
+                    <Button
+                        x:Name="PART_LocalDir_Input"
+                        Width="96"
+                        Height="24"
+                        Margin="0,6,0,0"
+                        Click="PART_LocalDir_Input_Click"
+                        Content="输入路径添加"
+                        FontSize="12"
+                        ToolTip="手动输入或粘贴目录路径" />
+                    <Button
+                        x:Name="PART_LocalDir_Delete"
+                        Width="96"
+                        Height="24"
+                        Margin="0,6,0,0"
+                        Click="PART_LocalDir_Delete_Click"
+                        Content="删除"
+                        FontSize="12" />
+                </StackPanel>
+            </Grid>
+            <!--  全局代理服务器（SSH 跳板机）  -->
+            <TextBlock
+                Grid.Row="10"
+                Grid.ColumnSpan="2"
+                Margin="10,3,0,2"
+                HorizontalAlignment="Left"
+                VerticalAlignment="Center"
+                FontSize="16"
+                Text="全局代理服务器（SSH 跳板机）"
+                TextWrapping="Wrap" />
+            <Separator
+                Grid.Row="10"
+                Grid.Column="1"
+                Grid.ColumnSpan="3"
+                Margin="30,0,10,0"
+                Background="#FFE4E4E7" />
+
+            <Grid
+                x:Name="PART_Proxy"
+                Grid.Row="11"
+                Grid.Column="1"
+                Grid.ColumnSpan="3"
+                Margin="0,0,10,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="70" />
+                    <ColumnDefinition Width="440" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <TextBlock
+                    Grid.Row="0"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    Margin="0,0,0,6"
+                    FontSize="12"
+                    Foreground="#FF888888"
+                    TextWrapping="Wrap"
+                    Text="连接目标服务器时先登录这里配置的跳板机，再用本地端口转发（等价 ssh -L）把目标端口映射到本机。只有勾选了「使用代理服务器」的连接才会走这里。" />
+
+                <ListView
+                    x:Name="List_Proxy"
+                    Grid.Row="1"
+                    Grid.Column="1"
+                    Height="126"
+                    FontSize="12"
+                    MouseDoubleClick="List_Proxy_MouseDoubleClick"
+                    SelectionMode="Single">
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Width="150" Header="名称" DisplayMemberBinding="{Binding Name}" />
+                            <GridViewColumn Width="190" Header="地址" DisplayMemberBinding="{Binding EndPoint}" />
+                            <GridViewColumn Width="80" Header="默认" DisplayMemberBinding="{Binding DefaultText}" />
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+
+                <StackPanel
+                    Grid.Row="1"
+                    Grid.Column="2"
+                    Margin="8,0,0,0">
+                    <Button
+                        x:Name="PART_Proxy_Add"
+                        Width="80"
+                        Height="24"
+                        Click="PART_Proxy_Add_Click"
+                        Content="新增"
+                        FontSize="12" />
+                    <Button
+                        x:Name="PART_Proxy_Edit"
+                        Width="80"
+                        Height="24"
+                        Margin="0,6,0,0"
+                        Click="PART_Proxy_Edit_Click"
+                        Content="编辑"
+                        FontSize="12" />
+                    <Button
+                        x:Name="PART_Proxy_Delete"
+                        Width="80"
+                        Height="24"
+                        Margin="0,6,0,0"
+                        Click="PART_Proxy_Delete_Click"
+                        Content="删除"
+                        FontSize="12" />
+                    <Button
+                        x:Name="PART_Proxy_Default"
+                        Width="80"
+                        Height="24"
+                        Margin="0,6,0,0"
+                        Click="PART_Proxy_Default_Click"
+                        Content="设为默认"
+                        FontSize="12" />
+                </StackPanel>
+
+                <TextBlock
+                    Grid.Row="2"
+                    Grid.Column="1"
+                    Grid.ColumnSpan="2"
+                    Margin="0,6,0,0"
+                    FontSize="12"
+                    Foreground="#FF888888"
+                    TextWrapping="Wrap"
+                    Text="保活说明：本机→跳板机 这一段会发 SSH 层 keepalive，探活有效；跳板机→目标 那一段由跳板机自己发起，本程序拿不到它的 socket，无法设 TCP 保活。" />
             </Grid>
         </Grid>
     </ScrollViewer>

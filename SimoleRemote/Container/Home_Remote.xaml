@@ -91,6 +91,11 @@
                             Click="MenuItem_Click"
                             Header="Telnet连接"
                             InputGestureText="Ctrl+Shift+T" />
+                        <Separator />
+                        <MenuItem
+                            x:Name="MenuItem_NewFileTransfer"
+                            Click="MenuItem_Click"
+                            Header="文件上传下载" />
                     </MenuItem>
                     <MenuItem
                         x:Name="MenuItem_NewDir"
@@ -113,6 +118,11 @@
                         Click="MenuItem_Click"
                         Header="粘贴"
                         InputGestureText="Ctrl+V" />
+                    <MenuItem
+                        x:Name="MenuItem_SelectAll"
+                        Click="MenuItem_Click"
+                        Header="全选"
+                        InputGestureText="Ctrl+A" />
                     <Separator />
                     <MenuItem
                         x:Name="MenuItem_Rename"
@@ -231,14 +241,55 @@
                             FontSize="14"
                             LostFocus="TextBox_LostFocus"
                             Text="{Binding Path=UserName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        <PasswordBox
-                            x:Name="TextBox_Password"
-                            Grid.Row="7"
-                            Grid.Column="2"
-                            VerticalContentAlignment="Stretch"
-                            FontSize="14"
-                            LostFocus="TextBox_LostFocus"
-                            Style="{StaticResource Win8MetroPasswordBox}" />
+                        <Grid Grid.Row="7" Grid.Column="2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <PasswordBox
+                                x:Name="TextBox_Password"
+                                Grid.Column="0"
+                                VerticalContentAlignment="Stretch"
+                                FontSize="14"
+                                LostFocus="TextBox_LostFocus"
+                                Style="{StaticResource MetroPasswordBox}" />
+                            <TextBox
+                                x:Name="TextBox_PasswordPlain"
+                                Grid.Column="0"
+                                VerticalContentAlignment="Center"
+                                FontSize="14"
+                                LostFocus="TextBox_LostFocus"
+                                TextWrapping="NoWrap"
+                                Visibility="Collapsed" />
+                            <ToggleButton
+                                x:Name="PART_ShowPassword"
+                                Grid.Column="1"
+                                Width="30"
+                                Height="24"
+                                Margin="4,0,0,0"
+                                Background="Transparent"
+                                BorderThickness="0"
+                                Checked="PART_ShowPassword_Changed"
+                                ToolTip="显示 / 隐藏密码（明文状态下可直接 Ctrl+C 复制）"
+                                Unchecked="PART_ShowPassword_Changed">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="Transparent">
+                                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                                <Grid Width="18" Height="12">
+                                    <Ellipse Stroke="#FF555555" StrokeThickness="1.4" />
+                                    <Ellipse
+                                        Width="6"
+                                        Height="6"
+                                        HorizontalAlignment="Center"
+                                        VerticalAlignment="Center"
+                                        Fill="#FF555555" />
+                                </Grid>
+                            </ToggleButton>
+                        </Grid>
                         <TextBox
                             x:Name="TextBox_Description"
                             Grid.Row="10"

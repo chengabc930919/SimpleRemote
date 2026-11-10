@@ -184,6 +184,104 @@ namespace SimpleRemote.Core
         }
 
         /// <summary>
+        /// 批量删除条目。
+        /// 会自动剔除"祖先也在待删集合里"的节点——因为删除目录本身就会连带删除其子项，
+        /// 所以传进来的集合可以同时包含父与子，不会重复删除。
+        /// </summary>
+        /// <returns>实际作为删除起点的条目数量（不含被目录连带删除的子项）</returns>
+        public static int DeleteMany(IEnumerable<RemoteTreeViewItem> source)
+        {
+            if (source == null) return 0;
+
+            List<RemoteTreeViewItem> candidates = new List<RemoteTreeViewItem>();
+            foreach (RemoteTreeViewItem item in source)
+            {
+                if (item != null && !candidates.Contains(item)) candidates.Add(item);
+            }
+            if (candidates.Count == 0) return 0;
+
+            List<string> uuids = new List<string>();
+            foreach (RemoteTreeViewItem item in candidates) uuids.Add(item.uuid);
+
+            //剔除祖先已被选中的节点
+            List<RemoteTreeViewItem> targets = new List<RemoteTreeViewItem>();
+            foreach (RemoteTreeViewItem item in candidates)
+            {
+                bool ancestorSelected = false;
+                RemoteTreeViewItem parent = item.Parent as RemoteTreeViewItem;
+                while (parent != null)
+                {
+                    if (uuids.Contains(parent.uuid))
+                    {
+                        ancestorSelected = true;
+                        break;
+                    }
+                    parent = parent.Parent as RemoteTreeViewItem;
+                }
+                if (!ancestorSelected) targets.Add(item);
+            }
+            if (targets.Count == 0) return 0;
+
+            //记录第一个被删条目所在的位置，删除完成后用它来修正主选中项
+            GetParentItem(targets[0], out _, out ItemCollection firstItems);
+            int firstIndex = firstItems.IndexOf(targets[0]);
+
+            foreach (RemoteTreeViewItem item in targets)
+            {
+                GetParentItem(item, out DbRemoteTree parentTree, out ItemCollection parentItems);
+                DatabaseServices.Delete(item.RemoteType, item.uuid);
+
+                //筛选视图下 UI 结构是扁平的，GetParentItem 只能给出根节点；
+                //这里按 uuid 在内存树里找回真实父节点，避免清空筛选后被删条目"复活"
+                DbRemoteTree modelParent;
+                if (!FindModelParent(_remoteTree, item.uuid, out modelParent)) modelParent = parentTree;
+                modelParent.Remove(item.RemoteTree);
+
+                parentItems.Remove(item);
+            }
+
+            if (firstItems.Count > 0)
+            {
+                int selectIndex = firstIndex;
+                if (selectIndex >= firstItems.Count) selectIndex = firstItems.Count - 1;
+                if (selectIndex < 0) selectIndex = 0;
+                RemoteTreeViewItem treeViewItem = firstItems[selectIndex] as RemoteTreeViewItem;
+                if (treeViewItem != null)
+                {
+                    treeViewItem.IsSelected = true;
+                    treeViewItem.Focus();
+                }
+            }
+
+            return targets.Count;
+        }
+
+        /// <summary>在内存树中查找指定 uuid 节点的真实父节点</summary>
+        private static bool FindModelParent(DbRemoteTree parent, string uuid, out DbRemoteTree result)
+        {
+            foreach (DbRemoteTree item in parent.Dirs)
+            {
+                if (item.uuid == uuid)
+                {
+                    result = parent;
+                    return true;
+                }
+                if (FindModelParent(item, uuid, out result)) return true;
+            }
+            foreach (DbRemoteTree item in parent.Items)
+            {
+                if (item.uuid == uuid)
+                {
+                    result = parent;
+                    return true;
+                }
+                if (FindModelParent(item, uuid, out result)) return true;
+            }
+            result = null;
+            return false;
+        }
+
+        /// <summary>
         /// 设置指定远程条目的名称
         /// </summary>
         public static void SetItemName(RemoteTreeViewItem item, string name)
@@ -230,12 +328,39 @@ namespace SimpleRemote.Core
             //开始连接远程桌面
             if (openMode == DbItemSetting.OPEN_WINDOW) remoteControl = new RemoteWinControl();
             else remoteControl = new RemoteTabControl();
-            remoteControl.Open(itemRemoteLink, itemSetting, openMode == DbItemSetting.OPEN_TAB);
+            remoteControl.Open(itemRemoteLink, itemSetting, openMode == DbItemSetting.OPEN_TAB, RemoteOpenKind.Terminal);
             if (treeTtem.RemoteType == RemoteType.rdp)
             {
                 _remoteRunTime.Add(treeTtem.uuid, new RemoteRunTime(openMode, remoteControl));
                 remoteControl.OnRemove += (sender, e) => _remoteRunTime.Remove(treeTtem.uuid);
             }
+        }
+
+        /// <summary>
+        /// 打开文件上传下载页面（SFTP）。沿用该服务器的首选打开方式（选项卡 / 后台 / 独立窗口）。
+        /// </summary>
+        public static void OpenFileTransfer(RemoteTreeViewItem treeItem, int openMode)
+        {
+            if (treeItem == null) return;
+            if (treeItem.RemoteType != RemoteType.ssh)
+            {
+                throw new Exception("文件上传下载仅支持 SSH 服务器。");
+            }
+
+            DbItemRemoteLink itemRemoteLink = DatabaseServices.GetRemoteLink(treeItem.uuid);
+            if (itemRemoteLink == null) return;
+            if (string.IsNullOrEmpty(itemRemoteLink.Server))
+            {
+                throw new Exception("服务器地址不能为空。");
+            }
+
+            DbItemSetting itemSetting = DatabaseServices.GetRemoteSetting(itemRemoteLink);
+            if (openMode == DbItemSetting.OPEN_DEFAULT) openMode = itemSetting.DefaultSetting.GetOpenMode();
+
+            IRemoteControl remoteControl;
+            if (openMode == DbItemSetting.OPEN_WINDOW) remoteControl = new RemoteWinControl();
+            else remoteControl = new RemoteTabControl();
+            remoteControl.Open(itemRemoteLink, itemSetting, openMode == DbItemSetting.OPEN_TAB, RemoteOpenKind.FileTransfer);
         }
 
         /// <summary>

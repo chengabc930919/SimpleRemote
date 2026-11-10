@@ -91,6 +91,10 @@
       <SpecificVersion>False</SpecificVersion>
       <HintPath>Lib\MemoryModule.dll</HintPath>
     </Reference>
+    <Reference Include="Renci.SshNet">
+      <HintPath>..\packages\SSH.NET.2020.0.2\lib\net40\Renci.SshNet.dll</HintPath>
+      <Private>True</Private>
+    </Reference>
     <Reference Include="System" />
     <Reference Include="System.ComponentModel.DataAnnotations" />
     <Reference Include="System.Data" />
@@ -283,6 +287,13 @@
     <Compile Include="Core\CommonServices.cs" />
     <Compile Include="Core\RemoteTreeDropTarget.cs" />
     <Compile Include="Core\UpdateServices.cs" />
+    <Compile Include="Core\PuttySessionConfig.cs" />
+    <Compile Include="Core\SshJumpTunnel.cs" />
+    <Compile Include="Core\ProxyServices.cs" />
+    <Compile Include="Core\TerminalCommandLibrary.cs" />
+    <Compile Include="Core\AboutContent.cs" />
+    <Compile Include="Core\ClipboardHelper.cs" />
+    <Compile Include="Core\TcpKeepAliveProxy.cs" />
     <Compile Include="Core\UserSettings.cs" />
     <Compile Include="Container\FullScreenWindow.xaml.cs">
       <DependentUpon>FullScreenWindow.xaml</DependentUpon>
@@ -296,6 +307,15 @@
     <Compile Include="Container\MessageDialog.xaml.cs">
       <DependentUpon>MessageDialog.xaml</DependentUpon>
     </Compile>
+    <Compile Include="Container\ProxyDialog.xaml.cs">
+      <DependentUpon>ProxyDialog.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Container\InputDialog.xaml.cs">
+      <DependentUpon>InputDialog.xaml</DependentUpon>
+    </Compile>
+    <Compile Include="Container\RemoteControl_file.xaml.cs">
+      <DependentUpon>RemoteControl_file.xaml</DependentUpon>
+    </Compile>
     <Compile Include="Container\RemoteControl_rdp.xaml.cs">
       <DependentUpon>RemoteControl_rdp.xaml</DependentUpon>
     </Compile>
@@ -306,6 +326,9 @@
       <DependentUpon>RemoteControl_telnet.xaml</DependentUpon>
     </Compile>
     <Compile Include="Modes\DataStoreLocation.cs" />
+    <Compile Include="Modes\RemoteOpenKind.cs" />
+    <Compile Include="Modes\DbItemProxyServer.cs" />
+    <Compile Include="Modes\DbItemSettingLocal.cs" />
     <Compile Include="Modes\DbItemSettingPutty.cs" />
     <Compile Include="Modes\DbRemoteTree.cs" />
     <Compile Include="Native\Kernel32.cs" />
@@ -390,6 +413,18 @@
       <Generator>MSBuild:Compile</Generator>
     </Page>
     <Page Include="Container\FullScreenConnectBar.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Container\ProxyDialog.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Container\InputDialog.xaml">
+      <SubType>Designer</SubType>
+      <Generator>MSBuild:Compile</Generator>
+    </Page>
+    <Page Include="Container\RemoteControl_file.xaml">
       <SubType>Designer</SubType>
       <Generator>MSBuild:Compile</Generator>
     </Page>

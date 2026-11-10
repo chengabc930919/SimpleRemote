@@ -9,11 +9,14 @@ using SimpleRemote.Controls.NotifyIconWpf;
 using SimpleRemote.Core;
 using SimpleRemote.Modes;
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace SimpleRemote
@@ -227,6 +230,171 @@ namespace SimpleRemote
             }
         }
 
+        #region 标签右键菜单
+
+        /// <summary>
+        /// 给一个远程标签建右键菜单：关闭其他 / 关闭全部 / 打开文件管理。
+        /// 每个标签一个独立菜单实例，用闭包捕获 tabItem，
+        /// 这样不用在事件里再判断"当前点的是哪个标签"。
+        /// </summary>
+        private static ContextMenu BuildTabContextMenu(RemoteTabItem tabItem)
+        {
+            ContextMenu menu = new ContextMenu();
+
+            MenuItem closeOthers = new MenuItem { Header = "关闭其他" };
+            MenuItem closeAll = new MenuItem { Header = "关闭全部" };
+            MenuItem openFile = new MenuItem { Header = "打开文件管理" };
+
+            closeOthers.Click += (sender, e) => CloseRemoteTabs(tabItem);
+            closeAll.Click += (sender, e) => CloseRemoteTabs(null);
+            openFile.Click += (sender, e) => OpenFileManagerForTab(tabItem);
+
+            menu.Items.Add(closeOthers);
+            menu.Items.Add(closeAll);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(openFile);
+
+            //可用状态按"弹出这一刻"的真实情况算，不能建菜单时就算死
+            menu.Opened += (sender, e) =>
+            {
+                closeOthers.IsEnabled = CountRemoteTabs(tabItem) > 0;
+                closeAll.IsEnabled = CountRemoteTabs(null) > 0;
+
+                bool canOpenFile = tabItem.LinkSettings != null
+                    && tabItem.ItemSetting != null
+                    && tabItem.LinkSettings.Type == (int)RemoteType.ssh
+                    && !tabItem.IsFileTransfer;
+
+                openFile.IsEnabled = canOpenFile;
+                openFile.ToolTip = canOpenFile
+                    ? "为这个服务器打开文件上传下载页面"
+                    : (tabItem.IsFileTransfer ? "当前标签就是文件管理页面" : "仅 SSH 服务器支持文件管理");
+            };
+
+            return menu;
+        }
+
+        /// <summary>
+        /// 在标签条上点右键。
+        ///
+        /// 为什么不用 TabItem.ContextMenu：Dragablz 的标签头是由 DragablzItem 的模板渲染的，
+        /// TabItem 本体不一定在视觉树上，WPF 沿视觉树往上找 ContextMenu 就会找不到，
+        /// 表现就是"右键没反应"。所以这里自己在预览阶段判定点中了哪个标签，再手动弹出。
+        /// </summary>
+        private void MainTabControl_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            RemoteTabItem tabItem = FindRemoteTabItem(e.OriginalSource as DependencyObject);
+            if (tabItem == null) return;   // 点在主页标签或空白处，交给默认处理
+
+            e.Handled = true;
+
+            ContextMenu menu = BuildTabContextMenu(tabItem);
+            menu.PlacementTarget = MainTabControl;
+            menu.Placement = PlacementMode.MousePoint;
+            menu.IsOpen = true;
+        }
+
+        /// <summary>从被点的元素反查它属于哪个远程标签；查不到返回 null</summary>
+        private RemoteTabItem FindRemoteTabItem(DependencyObject source)
+        {
+            DragablzItem dragablzItem = null;
+
+            //1) 沿视觉树向上：TabItem 本体在树上就直接拿
+            DependencyObject node = source;
+            while (node != null && !ReferenceEquals(node, MainTabControl))
+            {
+                RemoteTabItem direct = node as RemoteTabItem;
+                if (direct != null) return direct;
+
+                if (dragablzItem == null) dragablzItem = node as DragablzItem;
+                node = VisualTreeHelper.GetParent(node);
+            }
+
+            if (dragablzItem == null) return null;
+
+            //2) Dragablz 的容器：先试 DataContext / Content
+            RemoteTabItem byDataContext = dragablzItem.DataContext as RemoteTabItem;
+            if (byDataContext != null) return byDataContext;
+
+            RemoteTabItem byContent = dragablzItem.Content as RemoteTabItem;
+            if (byContent != null) return byContent;
+
+            //3) 兜底：用容器或内容去比对，把 DragablzItem 映射回 TabItem
+            foreach (object obj in MainTabControl.Items)
+            {
+                RemoteTabItem item = obj as RemoteTabItem;
+                if (item == null) continue;
+
+                object container = MainTabControl.ItemContainerGenerator.ContainerFromItem(item);
+                if (ReferenceEquals(container, dragablzItem)) return item;
+                if (ReferenceEquals(item.Content, dragablzItem.Content)) return item;
+            }
+
+            return null;
+        }
+        /// <summary>数远程标签数量；except 表示不计数的那一个（传 null 表示全数）</summary>
+        private static int CountRemoteTabs(RemoteTabItem except)
+        {
+            MainWindow mainWindow = Application.Current.MainWindow as MainWindow;
+            if (mainWindow == null) return 0;
+
+            int count = 0;
+            foreach (object obj in mainWindow.MainTabControl.Items)
+            {
+                RemoteTabItem item = obj as RemoteTabItem;
+                if (item == null) continue;
+                if (ReferenceEquals(item, except)) continue;
+                count++;
+            }
+            return count;
+        }
+
+        /// <summary>
+        /// 关闭远程标签。except 为 null 表示关闭全部，否则关闭除它以外的所有。
+        /// 先收集再删（不能边遍历 Items 边删），关闭统一走 RemoveTabItem，
+        /// 保证每个标签的 Release() 只被调用一次。
+        /// </summary>
+        private static void CloseRemoteTabs(RemoteTabItem except)
+        {
+            MainWindow mainWindow = Application.Current.MainWindow as MainWindow;
+            if (mainWindow == null) return;
+
+            List<RemoteTabItem> targets = new List<RemoteTabItem>();
+            foreach (object obj in mainWindow.MainTabControl.Items)
+            {
+                RemoteTabItem item = obj as RemoteTabItem;
+                if (item == null) continue;
+                if (ReferenceEquals(item, except)) continue;
+                targets.Add(item);
+            }
+
+            foreach (RemoteTabItem item in targets)
+            {
+                RemoveTabItem(item);
+            }
+
+            //关闭全部：界面退回主页；关闭其他：留在原标签
+            if (except != null) mainWindow.MainTabControl.SelectedItem = except;
+            else mainWindow.MainTabControl.SelectedItem = mainWindow.TabItem_Home;
+        }
+
+        /// <summary>为标签对应的服务器打开文件上传下载页面（仅 SSH）</summary>
+        private static void OpenFileManagerForTab(RemoteTabItem tabItem)
+        {
+            if (tabItem == null || tabItem.LinkSettings == null || tabItem.ItemSetting == null) return;
+
+            try
+            {
+                RemoteTabControl remoteControl = new RemoteTabControl();
+                remoteControl.Open(tabItem.LinkSettings, tabItem.ItemSetting, true, RemoteOpenKind.FileTransfer);
+            }
+            catch (Exception e)
+            {
+                ShowNoticeDialog("提示", "打开文件管理失败：" + e.Message);
+            }
+        }
+
+        #endregion
         private void WindowButtonCommands_MaxButtonClick(object sender, System.ComponentModel.CancelEventArgs e)
         {
             if (WindowState == WindowState.Normal)//准备点击最大化按钮

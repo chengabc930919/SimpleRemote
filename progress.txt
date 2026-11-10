@@ -1,0 +1,1200 @@
+﻿================================================================================
+SimpleRemote —— 任务进度记录（progress.txt）
+编码：UTF-8 带 BOM（勿另存为 ANSI/GBK，否则中文乱码）
+最后更新：本轮会话结束点
+================================================================================
+
+【任务来源】
+用户提出的两项未完成需求：
+  T1. SSH 连上 Linux 后"过一段时间自动断开"，报错
+      "Network error: Software caused connection abort" —— 要求分析原因并解决。
+  T2. SSH 终端进去后初始显示正常；把窗口拖小后，"最下面那行命令行"看不见了，
+      但敲命令/执行命令都正常 —— 用户判断为"屏幕分辨率适配问题"。
+  附加要求：打包构建出新的 exe。
+
+
+================================================================================
+一、已完成（按实际执行顺序，细化到小步骤）
+================================================================================
+
+■ A. 代码通读与现状建档
+  A1. 列出仓库结构：根目录 3 项目（SimoleRemote / MahApps.Metro / AutoUpdate）+ assets/LogoPsd。
+  A2. 通读主程序全部自研代码：
+      App、MainWindow、Container 全部页面、Core 全部服务、Modes 全部模型、
+      Native/Putty、RemoteTreeViewItem、RemoteTreeDropTarget、MessageDialog。
+  A3. 确认 Controls/ 下 Dragablz、WpfDragDrop、NotifyIconWpf、Notifications 均为内嵌第三方源码。
+  A4. 记录关键事实：目录名 SimoleRemote（拼写错）/ 命名空间 SimpleRemote（正确）。
+
+■ B. T1 根因定位（证据链已完成）
+  B1. 从 SimoleRemote/Lib/putty64.dll.Compress 用 raw Deflate 解出 putty64.dll
+      （1,196,032 B, sha256 137b222f...877e）。
+  B2. 在该 DLL 内定位到错误串表：
+      "Network error: Operation already in progress. / Software caused connection abort /
+       Connection refused / Connection reset by peer"
+      → 与 PuTTY winsock 错误映射顺序一致，确认 = WSAECONNABORTED(10053)，即本地协议栈放弃。
+  B3. 确认全链路无保活：
+      - Putty.Settings 仅 13 字段，无任何 keepalive 字段；
+      - 原命令行 "-ssh -P {port} -l {user} -pw {pw} {server}" 无保活（PuTTY 也无此命令行开关）；
+      - PuTTY 编译期默认 PingInterval=0（关闭）；
+      - TCPKeepalives 默认开，但 Windows 默认空闲 2 小时才探测，对 5~30 分钟 NAT 老化无用；
+      - 查 HKCU\Software\SimonTatham\PuTTY\Sessions：用户机器上一条会话都没有。
+  B4. 排除应用侧自断：无定时器关闭 SSH；RemoteItems._remoteRunTime 单实例去重仅对 RDP 生效；
+      Release() 仅在关闭标签页时调用。
+  B5. 确认该 DLL 的配置键表仍保留 PingInterval / PingIntervalSecs / TCPKeepalives / Protocol，
+      且存在 RegCreateKeyExA / RegQueryValueExA / RegEnumKeyA + "Software\SimonTatham\PuTTY\Sessions"
+      → 注册表配置层存在，可用 -load 注入。
+  B6. 确认该 DLL 已删除 FontHeight / FontColour 等键名（FontHeight、Colour0 等 0 命中）
+      → 字体/配色只走 Settings 结构体，用 -load 载入会话不会污染字体。
+
+■ C. T1 代码修复（已落盘）
+  C1. 新增 SimoleRemote/Core/PuttySessionConfig.cs（UTF-8 BOM）：
+      - SessionName = "SimpleRemote"（第 22 行）
+      - KeepAliveSeconds = 30（第 25 行）
+      - EnsureSession(protocol)：写 HKCU\Software\SimonTatham\PuTTY\Sessions\SimpleRemote
+        的 Protocol / PingInterval / PingIntervalSecs / TCPKeepalives，整体 try/catch 失败返回 null
+      - BuildLoadArgument(protocol)：返回 -load "SimpleRemote"，失败返回空串（降级）
+  C2. RemoteControl_ssh.Connect 第 95 行加入 load，第 144 行命令行改为
+      "{load} -ssh {port} {user} {pw} {server}"。
+  C3. 撤回 telnet 的保活改动 —— 理由：PuTTY 的 PingInterval 只在 SSH 后端实现，
+      telnet 侧改了也没有保活效果，属于"增加风险、零收益"。
+  C4. 单独用 Roslyn 编译 PuttySessionConfig.cs 验证语法（通过），
+      并实调用验证输出 "-load \"SimpleRemote\"" 且注册表写入 4 个值类型/值均正确。
+
+■ D. 构建链打通（本机环境缺失三项，逐个绕过）
+  D1. 报 MSB3644：无 .NET Framework 4.5 引用程序集。
+      → 下载 Microsoft.NETFramework.ReferenceAssemblies.net45 1.0.3 到 packages/，
+        用 /p:TargetFrameworkRootPath=packages\Microsoft.NETFramework.ReferenceAssemblies.net45.1.0.3\build。
+  D2. 报缺 packages\Costura.Fody.*：packages/ 不存在（被 .gitignore 排除）。
+      → 从 nuget.org 还原 Costura.Fody 3.3.3、Costura.Fody 3.3.2、Fody 4.2.1、Fody 4.0.2。
+        （注意 AutoUpdate 用的是 3.3.2/4.0.2，与主程序 3.3.3/4.2.1 不同，必须两套都还原。）
+  D3. 报 MSB3091：缺 AxImp.exe（无 Windows SDK / .NET FX SDK Tools）。
+      → 把 Lib\AxInterop.MSTSCLib.dll.Compress、Lib\Interop.MSTSCLib.dll.Compress raw-Deflate
+        解到 SimoleRemote\obj\interop\（简单名 AxInterop.MSTSCLib / Interop.MSTSCLib，
+        与运行时嵌入资源名一致），把两个 COMReference 临时改为 <Reference> 指向它们。
+  D4. Debug 构建成功；Release 构建成功。
+      产物 SimoleRemote\bin\Release\SimpleRemote.exe = 3,000,320 B，单文件（Costura 正常织入，
+      bin 下无 LiteDB.dll / MemoryModule.dll / MahApps.Metro.dll 松散文件）。
+  D5. 启动冒烟测试：进程存活 8s、无崩溃、WorkingSet ≈198 MB，随后仅结束该测试进程。
+  D6. 构建结束后把 csproj 还原为原始 COMReference 形式（从备份文件还原，未用 git checkout）。
+
+■ E. T2 实测定位（三组实验，得出方向性结论）
+  E1. 实验一·Putty_Move 是否真改变窗口尺寸 → 有效：
+      初始 client=783x600 → Move(400,300) → client=383x300 → Move(900,700) → client=883x700。
+  E2. 实验二·PuTTY 是否重算行列数 → 会重算（用 telnet NAWS/RFC1073 让 PuTTY 主动上报）：
+      800x600 → cols=86 rows=31；Move 400x300 → cols=42 rows=15；Move 900x700 → cols=97 rows=36。
+  E3. 实验三·完整复现应用承载方式（WinForms 控件 + Putty_Show + SizeChanged→Putty_Move）→ 正确：
+      host 980x760 → putty client 963x760 rows=39；
+      host 620x460 → putty client 603x460 rows=24；
+      host 980x760 → putty client 963x760 rows=39。
+  E4. 结论：DLL 侧缩放+重排机制本身没问题，问题在应用侧两处可证缺陷（见 F）。
+  E5. 附带发现：Putty_Show() 之前窗口 WS_CHILD=False、GetParent 不成立、坐标为屏幕坐标；
+      Show() 之后才是真正子窗口。→ 任何尺寸贴合都必须在 Show() 之后再补一次。
+
+■ F. T2 代码修复（已落盘）
+  F1. 初始尺寸参照错误：原 RemoteControl_ssh/telnet 用 Window.Width-4 / Window.Height-34
+      （WPF 逻辑单位 DIU，含标题栏/标签栏），而 Putty_Move 需要宿主控件的像素尺寸。
+      → 改为优先 FormsControl.ClientSize.Width/Height；仅在控件尚未布局（<=0，如 Collapsed）时
+        才退回窗口尺寸。
+        ssh 第 100-101 行；telnet 第 85-86 行。
+  F2. 缺少连接成功后的再同步：
+      → ssh 第 176 行 / telnet 第 150 行，在 _putty.Show() 之后
+        Dispatcher.BeginInvoke(new Action(SyncTerminalSize)) 补一次贴合。
+  F3. 新增统一贴合方法 SyncTerminalSize()（ssh 第 260 行 / telnet 第 180 行）：
+      取 FormsControl.ClientSize 像素尺寸，<=0 直接返回，否则 putty.Move.Invoke(0,0,w,h)。
+  F4. FormsControl_SizeChanged 改为调用 SyncTerminalSize()，并加 120ms DispatcherTimer 去抖
+      （ssh 第 272 行 / telnet 第 45 行附近），拖动结束后再补一次，避免中间尺寸被固化。
+  F5. telnet 同步应用 F1~F4（同一缺陷类）。
+
+■ G. 收尾与交付
+  G1. 修复过程中 Edit/Write 工具静默去掉 4 个文件的 UTF-8 BOM，已逐个回补并校验。
+  G2. 打包 dist/SimpleRemote-1.2.0-fix.zip（2,388,125 B，内含 Release exe）。
+  G3. 清理：%TEMP%\sr_putty 下解压的 DLL 与全部探测程序；注册表测试会话 SRTest、
+      Default%20Settings、SimpleRemote 全部删除，恢复为"用户机器原本无任何 PuTTY 会话"状态。
+  G4. 确认未触碰 C:\ProgramData\SimpleRemote（用户既有数据，文件创建时间为 2022 年）。
+
+
+================================================================================
+二、进行中（未闭环）
+================================================================================
+
+■ P1【进行中】T1 保活是否真正生效 —— 缺端到端验证
+  当前环节：代码已改完、exe 已产出，但**无法在本机验证**。
+  已完成：注册表写入逻辑与命令行拼接均已实测正确。
+  未完成：无法证明定制 putty64.dll 真的会读取 -load 指定的会话。
+  卡点原因：
+    - 该 DLL 探测时不输出 -v 调试信息（DebugEvent 收不到任何内容）；
+    - 连接错误也不进 ErrorEvent 回调，Putty_GetError 返回 null；
+    - 导致"用 -load 指定一个带标记 HostName 的会话"这类判定实验无法读出结果。
+
+■ P2【进行中】T2 终端底部行问题是否真消除 —— 缺用户侧判别
+  当前环节：代码已改完、exe 已产出，但**未复现用户现象**（我的复现里客户端行为全部正确）。
+  已完成：三组实验证明 DLL 缩放/重排正常；应用侧两处缺陷已修。
+  未完成：无法判定用户看到的现象到底属"客户端未同步"还是"服务端 pty 尺寸未更新"。
+  卡点原因：本机无 Linux SSH 服务器，无法复现真实 SSH 会话下的 pty 行为。
+
+
+================================================================================
+三、待办事项（按优先级排序）
+================================================================================
+
+■ P0-1  用户侧验证 T1：连一次 SSH 后执行
+        Get-ItemProperty 'HKCU:\Software\SimonTatham\PuTTY\Sessions\SimpleRemote'
+        应看到 Protocol=ssh、PingInterval=30、PingIntervalSecs=30、TCPKeepalives=1。
+        然后静置，观察是否还出现 "Software caused connection abort"。
+        要求：明确回复"是否仍掉线 / 大概多久掉"。
+
+■ P0-2  用户侧判别 T2：把窗口拖小后，在终端里敲
+        stty size
+        - 输出新的行列（如 "24 66"）→ 客户端已正确，本次修复应已解决；
+        - 输出旧的行列（如 "39 106"）→ 服务端 pty 未更新，属服务端问题。
+        要求：把 stty size 的实际输出告知。
+
+■ P0-3  依赖 P0-2 的结论分叉处理：
+        - 若 stty size 正确但底部行仍不可见 → 继续查 PuTTY 重绘/WPF 裁剪，
+          可考虑在 SyncTerminalSize 后主动触发一次重绘或二次 Move。
+        - 若 stty size 仍为旧值 → 转服务端方案（tmux/screen 重排、ssh -o RequestTTY=force、
+          受限于跳板机/sshd 配置的排查）。
+
+■ P1-1  服务端 sshd 加固（需用户在 Linux 上执行，我方只出指令）：
+        ClientAliveInterval 60
+        ClientAliveCountMax 3
+        TCPKeepAlive yes
+        然后 sshd -t 校验 + systemctl reload ssh。
+        要求：这是 T1 的"保底必定生效"路径，无论客户端 -load 是否被支持。
+
+■ P1-2  若 P0-1 证明 -load 未被支持 → 改方案：
+        客户端保活走不通时，只能依赖服务端保活；需要在文档里明确降级说明，
+        并评估是否需要重新编译 putty 包装 DLL（代价高，需源码，当前无源码）。
+
+■ P2-1  dist/ 目录当前未被 .gitignore 覆盖（git status 显示 ?? dist/）。
+        要求：决定是加入 .gitignore 还是移除该目录，避免误提交。
+
+■ P2-2  本机标准构建环境补齐（长期）：
+        安装 .NET Framework 4.5 Developer Pack + Windows SDK，
+        以摆脱 refasm 包和 COM→文件引用这两处临时绕过。
+
+■ P2-3  若要再次构建，注意 D6 的还原动作必须重做，否则 csproj 会带临时改动。
+
+■ P3    已知缺陷清单（本轮明确不修，避免混淆回归），详见 CLAUDE.md 第 8 节：
+        - DatabaseServices.Delete 漏删 Setting_telnet
+        - DbItemSettingSsh.GetLastSetting 判断条件复制粘贴错误
+        - AutoUpdate.UnZip 存在 zip-slip
+        - SSH 私钥明文写 %TEMP% 且异常路径不删
+        - 更新源 HTTP 明文 + MD5 同源
+        - 无密码时库密钥硬编码
+        - RemoteTabControl / RemoteWinControl 约 200 行重复
+        - 仓库遗留临时文件（Home_Remote_ssh - 复制、两个 *_wpftmp.csproj）
+
+
+================================================================================
+四、中断点（精确位置）
+================================================================================
+
+■ 中断点 1（T1，客户端保活）
+  文件：SimoleRemote\Container\RemoteControl_ssh.xaml.cs
+  位置：第 176 行
+        Dispatcher.BeginInvoke(new Action(SyncTerminalSize));
+        （即 Connected_Event() 内、_putty.Show(); 之后的那一行）
+  上一处相关落点：SimoleRemote\Core\PuttySessionConfig.cs 第 25 行
+        public const int KeepAliveSeconds = 30;
+  状态：代码完整可编译、已随 exe 交付；仅缺"该 DLL 是否认可 -load"的运行期确认。
+
+■ 中断点 2（T2，终端尺寸）
+  文件：SimoleRemote\Container\RemoteControl_ssh.xaml.cs
+  位置：第 260 行  private void SyncTerminalSize()
+        第 272 行  private void FormsControl_SizeChanged(object sender, EventArgs e)
+  对应 telnet：第 180 行 SyncTerminalSize / 第 39 行 _resizeTimer 初始化 /
+              第 150 行 Show 后的 BeginInvoke
+  状态：代码完整可编译、已随 exe 交付；仅缺"用户现象是否消除"的确认。
+
+■ 中断点 3（交付物）
+  文件：SimoleRemote\bin\Release\SimpleRemote.exe（3,000,320 B）
+        dist\SimpleRemote-1.2.0-fix.zip（2,388,125 B）
+  状态：已产出并冒烟测试通过，等待用户实测反馈。
+
+■ 中断原因汇总
+  1) 本机没有可用的 Linux SSH 服务器 → T1、T2 都无法做端到端验证。
+  2) 定制 putty64.dll 的探测链路不通（无 -v 输出、错误不进回调）→ 无法在本地
+     用实验证明 -load 被接受；Ghidra 反编译该 1.2 MB DLL 两次超时、
+     第三次因残留 Ghidra 会话报 "Ghidra client is already started"。
+  3) 同进程内第二次调用 Putty_Create 会以 0xC0000005 崩溃 → 一次进程只能做一个探测。
+  4) 以上均为"需要用户侧一次性配合即可闭环"的卡点，代码侧已无阻塞。
+
+
+================================================================================
+五、当前工作区变更集
+================================================================================
+
+已修改（3 个）：
+  M  SimoleRemote\Container\RemoteControl_ssh.xaml.cs
+     - 第 45 行附近：_resizeTimer 初始化
+     - 第 95 行：string load = PuttySessionConfig.BuildLoadArgument("ssh");
+     - 第 100-101 行：初始尺寸改用 FormsControl.ClientSize（带窗口尺寸回退）
+     - 第 144 行：命令行加 {load} 前缀
+     - 第 176 行：Show 后补一次同步
+     - 第 260/272 行：SyncTerminalSize + SizeChanged 去抖
+  M  SimoleRemote\Container\RemoteControl_telnet.xaml.cs
+     - 第 39 行附近：_resizeTimer 初始化
+     - 第 85-86 行：初始尺寸改 ClientSize（带回退）
+     - 第 150 行：Show 后补一次同步
+     - 第 180/约 190 行：SyncTerminalSize + SizeChanged 去抖
+     （telnet 命令行未加 -load —— 保活对 telnet 无效，已撤回）
+  M  SimoleRemote\SimoleRemote.csproj
+     - 仅新增一行 <Compile Include="Core\PuttySessionConfig.cs" />（第 286 行）
+
+新增（1 个）：
+  ?? SimoleRemote\Core\PuttySessionConfig.cs
+
+未跟踪交付/构建目录：
+  ?? dist/            （打包产物，见 P2-1）
+     packages/        （构建依赖，已被 .gitignore 忽略）
+     SimoleRemote/obj/interop/（临时互操作 dll，位于 obj 下，已被忽略）
+
+================================================================================
+
+================================================================================
+六、追加：批量删除服务器功能（本轮新增需求）
+================================================================================
+
+【需求】
+用户：「增加一个批量删除服务器的功能，目前我想删除服务器只能一个一个的删除」
+
+【设计决定】
+- 不新增工具栏/勾选框，复用 TreeView 交互：Ctrl+点击逐项切换、Shift+点击区间选择、
+  Ctrl+A 全选、Esc 取消。理由：不必改动 Home_Remote 的 Grid 布局
+  （TextBox/TreeView/GridSplitter 直接挂在 Grid_Main 上，重排风险高），且符合 Windows 习惯。
+- 批量态用独立依赖属性 IsMultiSelected 表达，与主选中项互不影响；
+  模板用"左侧 2px 强调色竖条(#FF2196F3)"与单选高亮区分。
+
+【已完成】
+1. Controls\RemoteTreeViewItem.cs：新增 IsMultiSelected 依赖属性。
+2. Controls\RemoteTreeViewItem.xaml：新增 IsMultiSelected=True 的 ControlTemplate.Trigger
+   （背景取 ItemHelper.SelectedBackgroundBrush + 左侧强调色竖条）；
+   位置放在单选/激活触发器之后、鼠标悬停触发器之前，保证悬停仍有反馈。
+3. Core\RemoteItems.cs：新增 DeleteMany(IEnumerable<RemoteTreeViewItem>)。
+   - 去重；剔除"祖先也在待删集合里"的节点（删目录会连带删子项，避免重复删除）
+   - 逐个 DatabaseServices.Delete + 从内存树/UI 集合移除
+   - 用首个被删位置修正主选中项
+   - 新增私有 FindModelParent()：筛选视图下 UI 是扁平的，按 uuid 在内存树里找回真实父节点，
+     避免清空搜索框后被删条目"复活"
+4. Container\Home_Remote.xaml：右键菜单新增「全选」(Ctrl+A)。
+5. Container\Home_Remote.xaml.cs：
+   - 字段 _batchSelected / _batchAnchor
+   - TreeView_MouseDown 增加左键分支（Ctrl/Shift/普通点击）；右键分支保持原逻辑并追加：
+     右键落在批量集合之外时先退出批量态；「删除」文字随数量变为「删除选中的 N 项」
+   - DeleteRemoteItem 改为批量感知（Count>0 时走批量确认 + DeleteMany + 提示条数）
+   - TreeView_KeyDown 增加 Esc 退出批量、Ctrl+A 全选
+   - Text_Screen_TextChanged 在筛选前 ClearBatchSelected()（筛选会重建全部节点）
+   - 新增 #region 批量选择：ClearBatchSelected / ToggleBatchSelected / SelectBatchAll /
+     SelectBatchRange / GetVisibleItems / AddVisibleItems
+
+【验证】
+- Release 构建通过（BUILD_EXIT=0），产物仍是单文件 SimpleRemote.exe = 3,003,904 B。
+- 启动冒烟测试通过（进程存活 8s，WorkingSet ≈218 MB），随后仅结束该测试进程。
+- 交互类行为（多选、批量删除本身）无法在无 GUI 交互下自动化验证，需人工点一遍。
+
+【待办】
+P0  人工验证：Ctrl+点击多选 → 右键看「删除选中的 N 项」→ 删除后条数与提示正确
+P0  人工验证：Ctrl+A 全选、Esc 取消、Shift 区间选择
+P0  人工验证：**先搜索筛选、再批量删除、然后清空搜索框**，不应出现已删条目（本次专门修的点）
+P1  单条删除路径（RemoteItems.Delete）在筛选视图下仍有同样的"内存树未同步"问题，本轮未改
+P1  批量删除后若连接树被清空，右侧详情面板仍显示已删记录（存量问题，未改）
+P2  批量删除不会关闭已打开的远程会话标签页（与单条删除行为一致，未改）
+================================================================================
+七、追加：多选修复 + 密码明文切换 + 文件传输（本轮）
+================================================================================
+
+【用户反馈的三个问题】
+1. Ctrl+单击多选没生效，仍然只有当前单击的那条变蓝。
+2. 密码"眼睛"点一下显示，松手又变回密文；要求"点一下明文可复制，再点一下变回密文"。
+3. 新增文件传输功能：右键服务器 → 新建 → 文件上传下载，按首选打开方式打开，
+   FileZilla 式双栏（左本地/右远程）+ 传输队列 + 成功失败显示。
+
+【问题 1：多选失效 —— 根因与修复】
+- 根因：TreeViewItem 在 OnMouseLeftButtonDown 里把事件标记为 Handled，
+  冒泡到 TreeView 的 MouseDown 根本收不到左键。这就是"代码写了但没执行"。
+  （右键菜单与 MouseDoubleClick 是不同事件，所以它们一直正常 → 反证了这个判断）
+- 修复：XAML 给 TreeView 增加 PreviewMouseDown="TreeView_PreviewMouseDown"，
+  多选逻辑移到隧道阶段；不设置 e.Handled，避免破坏拖拽与默认选中。
+- TreeView_MouseDown 现在只处理右键。
+- 状态：已完成，Release 构建通过。交互效果需人工验证。
+
+【问题 2：密码眼睛 —— 根因与实现】
+- 根因：原样式 Win8MetroPasswordBox 基于 MetroButtonRevealedPasswordBox，
+  其显示按钮是"按住才显示"，松手即回到密文；且 PasswordBox 不支持 Ctrl+C。
+- 实现：
+  * 密码单元格改为 Grid：PasswordBox(TextBox_Password, MetroPasswordBox 样式)
+    + TextBox(TextBox_PasswordPlain, 默认 Collapsed) + 眼睛 ToggleButton(PART_ShowPassword)
+  * 眼睛图标用 Ellipse 空心 + 实心瞳孔的 Grid 绘制，避免依赖 emoji 字体
+  * 勾选 → 明文显示在 TextBox（可选中、可 Ctrl+C）；取消 → 回填 PasswordBox 并切回密文
+  * ResetPasswordDisplay() + _passwordDisplaySyncing 抑制联动，避免复位时把新密码覆盖成空
+  * TreeView_SelectedItemChanged 切换条目前先把明文编辑写回，再复位显示
+  * CheckBox_PrivateKey_Click 启用私钥时也复位
+  * TextBox_LostFocus 增加 TextBox_PasswordPlain 分支
+- 状态：已完成，启动冒烟测试通过（新 XAML 能正常解析）。
+
+【问题 3：文件传输（SFTP）】
+- 前置确认：解析 putty64.dll 导出表，确认只有 8 个终端函数，无 SFTP/SCP 能力；
+  .NET 4.5 也无内置 SSH。→ 已就"是否引入依赖"征询用户，用户选择引入 SSH.NET。
+- 依赖：SSH.NET(Renci.SshNet) **2020.0.2**（net40，自身零依赖，804KB），经 Costura 织入。
+  选它是因为它是最后一个提供 net40 资产的版本；2023+ 只有 net462/netstandard2.0。
+- 新增文件：
+  * Modes\RemoteOpenKind.cs —— Terminal / FileTransfer 枚举
+  * Container\RemoteControl_file.xaml(.cs) —— SFTP 双栏页面（约 700 行）
+- 接口改动：
+  * IRemoteControl 增加 4 参 Open(...RemoteOpenKind kind)，移除 3 参版本；
+    RemoteItems.Open 显式传 Terminal
+  * BaseRemoteControl 增加 SupportFullScreen；文件页置 false；
+    两个容器的 FullScreen() 在 !SupportFullScreen 时返回 false
+  * RemoteItems 增加 OpenFileTransfer(treeItem, openMode)，不走 _remoteRunTime 去重
+  * RemoteTabControl / RemoteWinControl 增加 4 参 Open 重载，文件页标签名后缀" - 文件"
+- 入口：右键 →「新建」子菜单内新增「文件上传下载」（仅 SSH 服务器可用，其余置灰）。
+  点击后按首选打开方式（选项卡/后台/独立窗口）打开。
+- 页面能力：本地目录浏览/上级/刷新/路径直达；远程 SFTP 目录浏览同；
+  上传（文件与目录递归）、下载（文件与目录递归）、传输队列（名称/方向/大小/进度条/状态/说明）、
+  成功失败计数、取消排队、清空记录。
+- 约束落地：所有 SFTP 调用加 lock；传输走后台 BlockingCollection 单线程；
+  密钥流用字段持有；目录在入队前展开为文件任务；Release 用 Monitor.TryEnter 限时断开。
+- 状态：已完成，Release 构建通过；产物单文件 3,368,448 B（无松散 Renci.SshNet.dll）。
+
+【验证情况（务必如实区分）】
+已验证：
+- Release 构建 exit 0；三个项目全部成功。
+- 产物仍为单文件；SSH.NET 已织入（bin\Release 下无 Renci.SshNet.dll）。
+- 启动冒烟测试：进程存活 9s、内存约 179MB、Windows 事件日志无 .NET/应用错误。
+  → 说明新 XAML（密码 Grid、眼睛 ToggleButton、新建子菜单项）能正常解析。
+未验证（需用户实测）：
+- Ctrl+单击多选、Shift 区间、Ctrl+A、批量删除。
+- 密码眼睛切换、明文复制、切换条目后复位。
+- 文件传输全流程（需要一台真实 Linux SSH 服务器）。
+
+【待办】
+P0  人工验证多选：Ctrl+单击应出现多条左侧蓝条；右键应显示「删除选中的 N 项」
+P0  人工验证密码：点眼睛→明文可选中复制；再点→回到密文；切换服务器后应自动回到密文
+P0  人工验证文件传输：右键 SSH 服务器 → 新建 → 文件上传下载；上传/下载各测一个小文件
+P1  带口令的私钥、空密码账号当前会直接连接失败，需按需补交互
+P1  正在传输的任务无法取消（SSH.NET 无取消令牌）；大文件传输期间远程目录刷新会等待
+P2  未实现：远程删除/重命名/新建目录、本地新建目录、断点续传、多线程并发传输
+P2  单条删除在筛选视图下的内存树未同步问题（上一轮遗留）仍未修
+================================================================================
+八、追加：多选问题最终修复（第二次修正）
+================================================================================
+
+【现象】用户反馈：按上一轮的 PreviewMouseDown 方案改完，Ctrl+单击 仍然只有当前项变蓝。
+
+【根因（三层叠加，上一轮只解决了第 1 层）】
+1. TreeViewItem 在 OnMouseLeftButtonDown 里吞掉左键。
+2. dd:DragDrop.IsDragSource 的拖拽行为在 PreviewMouseLeftButtonDown 里做选中干预，
+   并在分支里设置 e.Handled = true（DragDrop.cs 388~396、423~431）。
+   事件被标记已处理后，XAML 挂的普通 PreviewMouseDown 处理器同样被跳过。
+3. 预览阶段用 InputHitTest（GetElementFromPoint）取点击项不可靠。
+
+【修复】
+- 构造函数里改为：
+  PART_RemoteTree.AddHandler(UIElement.PreviewMouseDownEvent,
+                             new MouseButtonEventHandler(TreeView_PreviewMouseDown), true);
+  用 handledEventsToo:true 强制接收；同时**移除**XAML 上的 PreviewMouseDown 属性，
+  防止处理器被调用两次导致"选中又被取消"。
+- 新增 FindTreeItem(DependencyObject)：从 e.OriginalSource 沿视觉树向上找 RemoteTreeViewItem，
+  不再依赖命中测试。
+- 新增 SetBatchSelected(item, bool)：同时设置 IsMultiSelected（模板高亮）与 FontWeight（加粗），
+  提供不依赖模板触发器的冗余可见反馈。
+- SelectBatchAll 增加提示框："已选中 N 项，按 Delete 键或右键「删除」即可批量删除。"
+
+【构建与验证】
+- Release 构建 exit 0；产物 SimpleRemote.exe = 3,368,960 B，生成时间 2026/11/9 10:54:45。
+- 启动冒烟测试通过（进程存活 9s）。
+- 交互行为仍需用户实测确认。
+
+【如何确认跑的是新版本】
+- 看 exe 大小/时间：3,368,960 B，2026/11/9 10:54。
+- 或：右键连接树→「全选」，应弹出"已选中 N 项…"提示，且所有条目文字变粗。
+
+【若仍无效的下一个排查方向（按此顺序）】
+1. 用「右键→全选」判断：若弹出提示且条目变粗 → 状态与样式都正常，问题只在 Ctrl+单击的事件；
+2. 若「右键→全选」无提示、条目也不变粗 → 说明 Home_Remote 层面根本没生效，
+   优先怀疑运行的不是新 exe（旧实例可能还在托盘里，MetroWindow_Closing 会隐藏而不退出）。
+3. 请用户提供：Ctrl+单击后右键菜单里「删除」的标题是否变成「删除选中的 N 项」。
+================================================================================
+九、追加：SSH 掉线复现条件变化 —— 仅经 F5 掉线
+================================================================================
+
+【新事实】
+用户：直连服务器 22 端口不掉线；经 F5 BIG-IP 转发到 22 才掉线。
+用户已按上轮建议改过 sshd（ClientAliveInterval 60 / ClientAliveCountMax 3 / TCPKeepAlive yes），
+经 F5 仍然掉线。
+
+【本轮已完成的关键验证（终于定死了）】
+用"本地 TcpListener + 指向自己的注册表会话 + 命令行只给 -load"的方式实验：
+  → 监听端口收到连接，证明定制 putty64.dll **认可 -load**，会读取会话中的键。
+再读应用写入的会话，确认：
+  Protocol=ssh、PingInterval=30（本轮改 15）、PingIntervalSecs=30、TCPKeepalives=1。
+结论：客户端保活配置链路是通的，问题不在"我们没配保活"。
+
+【逻辑推论】
+若纯属空闲超时，客户端 30s 保活 或 服务器 ClientAliveInterval 60s 任一生效都不该掉线
+（BIG-IP 空闲计时按连接双向流量重置）。两者都配了仍掉线，说明要么保活包没真发出去，
+要么 F5 侧不是空闲超时（强制最大时长 / reset-on-timeout / 成员健康检查 / 其他安全设备）。
+
+【本轮代码改动】
+PuttySessionConfig.KeepAliveSeconds：30 → 15 秒。
+产物：SimpleRemote.exe = 3,368,960 B，2026/11/9 11:04:40；zip 2,739,604 B。
+
+【待办】
+P0 用户确认 sshd 配置真生效：sudo sshd -T | grep -iE 'clientalive|tcpkeepalive'
+P0 用户空闲时抓包看保活包：sudo tcpdump -nn -i any -tttt 'tcp port 22' -c 40
+P0 用户提供掉线间隔（约几分钟？）——判断是否等于 F5 默认 300s
+P1 F5 侧查/改 idle-timeout（virtual 与 tcp profile 两处）
+P1 若保活确实没发出去：改用 OS 级 TCP 保活（HKLM KeepAliveTime，需管理员）
+P2 可选：断线自动重连（会丢当前会话状态，除非用 tmux）
+================================================================================
+十、追加：确认客户端保活不工作 —— 定论
+================================================================================
+
+【实测结果（用户执行）】
+用 ss -tin 采样 bytes_received，空闲几十秒后数值完全不变 → 零字节。
+结论：定制 PuTTY DLL 的 SSH 保活（PingInterval）在运行时并不发包。
+此前把 KeepAliveSeconds 从 30 改成 15 的改动，不可能解决掉线问题（已证伪，但保留无害）。
+
+【为什么不能由程序补发】
+保活需走 PuTTY 持有的 socket；本项目只能调用 8 个导出函数，无 socket 句柄、
+无发送保活接口；模拟按键会污染终端。⇒ 客户端侧唯一可行手段是 OS 层 TCP keepalive。
+
+【已确认的系统默认值】
+HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\KeepAliveTime 未设置
+= Windows 默认 7200000 ms（2 小时）⇒ TCPKeepalives=1 实际无效。
+
+【下一步：需用户以管理员执行】
+$p='HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters'
+New-ItemProperty -Path $p -Name KeepAliveTime     -PropertyType DWord -Value 15000 -Force
+New-ItemProperty -Path $p -Name KeepAliveInterval -PropertyType DWord -Value 3000  -Force
+改完退出托盘旧实例 → 重连 → 用同样的 ss 方法验证 bytes_received 是否每 15 秒微增。
+
+【待办】
+P0 用户执行上述注册表修改并重连
+P0 验证：空闲 60 秒前后 bytes_received 是否增长约 60~100 字节
+P0 观察 5~10 分钟是否仍掉线
+P1 若仍掉线 → 判定为 F5 的最大会话时长策略 → 实现「断开后一键重连」
+P2 可选：在程序里提供一键写入上述注册表（需 UAC 提权）的入口
+================================================================================
+十七、追加：右键菜单增加刷新
+================================================================================
+
+【改动】
+本地与远程右键菜单第一项都加了「刷新」，并跟一条分隔线。
+直接复用顶部刷新按钮的 handler（Button_LocalRefresh_Click / Button_RemoteRefresh_Click），
+没有新增事件方法，也没有加 x:Name，所以永远可用（右键空白处也能刷新）。
+
+【当前右键菜单全貌】
+本地：刷新 / 新建目录 / — / 上传 / 添加到队列 / — / 重命名 / 删除
+远程：刷新 / 新建目录 / 新建文件 / — / 下载 / 添加到队列 / —
+      编辑 / 重命名 / 修改文件权限/属主 / 复制完整路径 / 删除
+队列：取消排队
+
+【验证】
+构建 exit 0；XamlTest 通过；冒烟测试存活 9s、178.9MB。
+产物 SimpleRemote.exe = 3,402,240 B（15:02:07）；zip 2,752,802 B。
+
+【待用户实测】
+P0 右键空白处点刷新，本地与远程列表都应重新加载
+P2 telnet 仍未接入保活转发器（遗留）
+================================================================================
+二十、追加：CLAUDE.md 压缩 + 关于页改造
+================================================================================
+
+【1. CLAUDE.md 压缩】
+原始文件备份为 CLAUDE.md.bak（74,797 B，SHA256 已核对一致）。
+压缩后 23,312 B（省 69%），远低于 64 KB 指令预算 —— 之前 74.8 KB 会被截断，末尾章节读不到。
+压缩原则：删掉各轮排查的"过程叙述"，保留全部"结论 + 约束 + 禁止项"。
+新结构：定位/技术版本 → 构建绕过 → 目录地图 → 编码命名 → 绝对禁止 →
+按模块的功能与实现约束（7.1~7.9）→ 关键实测结论 → 已知未修缺陷 → 诊断工具 → 未覆盖范围。
+
+【2. 关于页（Home_About）整体替换】
+删掉：图标、作者、主页、邮箱、版本号、检查更新按钮、更新日志框、Hyperlink 相关代码。
+改为三段：
+  功能一览（26 行，4 个小标题：连接管理 / 终端 / 文件传输 / 其它）
+  vi / vim 常用快捷键（44 行，6 组：模式切换/移动/编辑/查找替换/保存退出/设置）
+  Linux 命令行常用快捷键（36 行，6 组：光标/编辑删除/历史/补全/运行控制/本程序复制粘贴）
+内容放 Core/AboutContent.cs（AboutSection + AboutLine 结构），XAML 只剩 ScrollViewer + StackPanel，
+Home_About.xaml.cs 只负责排版（标题/分隔线/小标题/两列键值行，快捷键用 Consolas 蓝色）。
+CheckUpdates() 保留签名但恒返回 false（自动更新检查已停用）；UpdateServices/AutoUpdate 代码未删。
+
+【3. 验证】
+构建 exit 0；XamlTest 4 项全 OK（关于页现在也能独立实例化，因为它不再依赖 App 级资源）；
+MenuTest 导出命令库 11 类 86 条 + 关于页 3 区块 106 行，无空文本；
+ProxyTest 回归 OK；冒烟存活 10s、160 MB。
+产物 SimpleRemote.exe = 3,437,568 B（15:26:31）；zip 2,766,137 B。
+文档：CLAUDE.md / progress.txt / lessons.md / CLAUDE.md.bak 全部 UTF-8 BOM、U+FFFD=0。
+
+【4. 待用户验证】
+关于页：打开「关于」，应看到功能清单 + vi 快捷键 + Linux 快捷键三段，能滚动，无图标/作者/版本。
+
+================================================================================
+二十一、追加：常用命令直达命令行 + 焦点修复 + vi 场景
+================================================================================
+
+【1. 「选中即敲到命令行」原本就成立，但有个隐患】
+路径：写 Windows 剪贴板 → 发 Shift+Insert（PuTTY 默认粘贴键）→ 文本落在命令行上，不回车。
+隐患：模拟按键只发给"当前焦点窗口"。右键菜单关掉后焦点可能还在 WPF 侧，
+      按键被别的窗口吃掉 → 表现就是"点了没反应"（用户很可能就是遇到这个）。
+修复：新增 InputApi.FocusWindow(hwnd)
+      AttachThreadInput 挂到 PuTTY 线程 → SetForegroundWindow(顶层) → SetFocus(子窗口) → 校验 GetFocus
+      DoCopy / DoPaste 在注入按键前都先调用它。
+
+【2. vi 场景的真实答案（重要）】
+终端分不清"键入"和"粘贴"：粘进去的字符 = 你敲的字符。所以：
+  - vi 插入模式(i/a/o)下：粘贴 = 普通文字插入，能粘。但 autoindent 会打乱缩进 → 建议 :set paste
+  - vi 普通/命令模式下：粘贴的字符会被当成 vi 命令执行 → 危险（可能误删改文件）
+  - shell 的常用命令（sed/grep/tar…）在 vi 里本来就语义不对
+程序无法判断终端里当前跑的是 shell 还是 vi（8 个导出函数没有任何"当前前台程序"信息），
+所以不做自动切换，改为：新增「vi / vim 命令（在 vi 里用）」一组，15 条，全部以冒号开头。
+为什么必须全部以冒号开头：第一个字符冒号会让 vi 进入命令行模式，后面的字符就都当普通文本，
+不会误触发编辑动作。因此刻意排除 gg=G、dd、p 这类纯普通模式按键序列（一粘就直接执行）。
+组内提示：先按 Esc 回到命令模式再选；插入后自己按回车执行。
+
+【3. 其它 UI 调整】
+常用命令子菜单顶部加一条灰色提示：插入后不回车，改完占位符自己按 Enter。
+带 Hint 的分组，提示以灰色不可点条目显示在子菜单最前面。
+关于页同步更新：功能清单说明 vi 组；命令行快捷键区块的提示改为"vi 里不能用这些，请用 vi 命令组"；
+复制粘贴说明补一条 :set paste 建议。
+
+【4. 验证】
+构建 exit 0；MenuTest：12 个分类 101 条命令（vi 组 15 条，sed 四条仍正常）；
+关于页 3 区块 108 行；XamlTest 4 项全 OK；ProxyTest 回归 OK；冒烟 10s、157.8 MB。
+产物 SimpleRemote.exe = 3,440,128 B（15:33:06）；zip 2,767,255 B。
+
+【5. 待用户实测】
+P0 选一个常用命令 → 应该直接出现在命令行上（不执行），改完按回车才跑
+P0 若仍没反应，说明 Shift+Insert 这个快捷键不被定制 DLL 认，把 [终端菜单] 日志发回
+P0 在 vi 里：Esc 后选「vi / vim 命令 → 保存 :w」→ 命令行上出现 :w，按回车保存
+
+================================================================================
+二十二、【紧急修复】AttachThreadInput 导致的崩溃 / 剪贴板失效 / SHIFT 卡住
+================================================================================
+
+【用户报告的现象】
+右键常用命令 → 选中 → 过一会报"粘贴失败无法写入 Windows 剪贴板" → 命令行页面也退出了；
+再进去右键 → 刚才的命令被粘出来，同时菜单弹出。
+
+【根因：上一版为了抢焦点用了 AttachThreadInput，这是灾难性的】
+三个症状是同一个根因：
+1. 输入队列被合并后，本线程的 OLE 剪贴板状态被搞坏 →
+   Clipboard.SetText 持续 CLIPBRD_E_CANT_OPEN（报错横幅里的原话就是它）。
+2. WPF 线程与 PuTTY 线程共用输入队列、两个 GetMessage 循环抢消息 →
+   消息被错误窗口取走，远程终端页面因此消失。
+3. 页面销毁时 keybd_event 发到一半 → SHIFT 卡在按下状态 →
+   再右键时终端收到 Shift+右键 / Shift+Insert，于是"旧命令被粘出来 + 菜单弹出"。
+
+【修复】
+1. InputApi 里彻底删除 AttachThreadInput，只保留：
+   - GetGUIThreadInfo 查询焦点（注意不能用 GetFocus，它只查本线程）
+   - SetForegroundWindow(GA_ROOT) + SetFocus 尝试激活（跨线程失败无害）
+   - SendMessage(WM_PASTE) 作为"拿不到焦点"时的兜底（不依赖焦点）
+2. PuttyTerminalMenu 增加 _disposed 标志与 IsWindow 校验：
+   - Dispose() 第一件事就是置位；
+   - 延迟动作（DispatcherTimer）执行前检查 _disposed 与 IsWindow，页面已关就直接丢弃。
+     → 从根上排除"页面关了还往窗口里塞按键"导致的 SHIFT 卡住。
+3. 复制改为：拿不到焦点就**不发按键**，直接提示"请先单击一下终端区域"
+   （不能盲发 Ctrl+Insert，否则可能复制别的程序的内容）。
+4. 粘贴改为：有焦点走 Shift+Insert（已验证可用）；没焦点走 WM_PASTE，
+   **绝不会把命令粘到别的窗口里去**。
+5. 剪贴板写入：Clipboard.SetDataObject(text, true)，重试 10×80ms（原 5×50ms），
+   并把真实异常类型 + HRESULT 记入 [终端菜单] 日志，便于定位是谁占着剪贴板。
+   另外：要粘贴的文本已经在剪贴板里时**不再重复写入**（写入是最易失败的环节）。
+
+【验证】
+构建 exit 0；XamlTest 4 项全 OK；ProxyTest 回归 OK；MenuTest 12 类 101 条 + 关于页 108 行；
+冒烟存活 10s、170.6 MB。
+产物 SimpleRemote.exe = 3,441,152 B（15:47:08）；zip 2,767,848 B。
+
+【请重点回归（这次必须验，上一版是坏在真机上的）】
+P0 右键常用命令选一条 → 命令应出现在命令行，不报错，终端页面**不能消失**
+P0 反复选 10 次，确认页面不消失、SHIFT 没有卡住（能正常输入大写/小写）
+P0 先点一下别的地方（让终端失焦）再右键复制 → 应提示"请先单击一下终端区域"，而不是乱复制
+P0 若粘贴仍失败，把 [终端菜单] 里"写剪贴板失败：<异常>"那行发回
+
+================================================================================
+二十三、追加：本地常用目录 + 文件夹对话框 + 下拉框选中即切目录
+================================================================================
+
+【1. 本地路径栏恢复"浏览"按钮（文件夹对话框）】
+文件页本地栏右侧按钮序列现在是：刷新、**浏览**、默认目录、打开目录、清空记录、↑
+"浏览" 走 FolderBrowserDialog，起点是当前本地目录，选完直接 LoadLocal。
+
+【2. 常用本地目录（与常用远程目录对称）】
+数据：DbItemRemoteLink.LocalDirs（List<string>）。
+设置面板（SSH 设置）在"常用远程目录"之前新增"常用本地目录"：
+  ListBox + 添加/删除；**"添加"直接弹文件夹对话框**，不用手输路径；重复项自动忽略。
+打开设置时若为 null 自动建空列表（本地不像远程那样预置家目录）。
+
+【3. 下拉框选中即切目录（两个都改了）】
+之前只在 KeyDown（回车）里 Load，选中下拉项不会触发。现在：
+  Combo_LocalPath.SelectionChanged  → LoadLocal(选中项)
+  Combo_RemotePath.SelectionChanged → LoadRemote(选中项)
+用 _pathComboSyncing 标志区分"用户选择"与"程序化设置文字"，
+避免程序内部刷新（itemsSource / Text 赋值）反过来触发一次多余的切目录。
+另外两者都做了相等判断（选中项 == 当前目录就跳过），避免重复加载。
+
+【4. 文件页布局变化】
+本地路径 TextBox → 可编辑 ComboBox（Combo_LocalPath），候选来自 LocalDirs。
+远程路径 ComboBox 保持原样，只多接一个 SelectionChanged。
+代码里原有的 Text_LocalPath 全部改为 Combo_LocalPath / SetLocalPathText()。
+
+【5. 验证】
+构建 exit 0；XamlTest 4 项全 OK（文件页布局改动后必须过）；ProxyTest 回归 OK；
+MenuTest 12 类 101 条 + 关于页 108 行；冒烟存活 10s、157.7 MB。
+产物 SimpleRemote.exe = 3,444,224 B（15:54:36）；zip 2,768,916 B。
+
+【6. 待用户验证】
+P0 文件页本地栏点"浏览" → 应弹出文件夹对话框，选完直接跳过去
+P0 设置里"常用本地目录"点添加 → 弹文件夹对话框；保存后文件页本地路径下拉框能看到
+P0 本地路径下拉框选一项 → **不用回车**，直接切目录
+P0 远程路径下拉框选一项 → 同样直接切目录
+P0 远程常用目录里若有"~"，下拉框第一位仍是解析后的家目录
+
+================================================================================
+二十四、【纠正】常用本地目录改为全局配置 + 文件页快捷键 + 批量操作
+================================================================================
+
+【用户纠正的点（我上一轮理解错了）】
+  · 常用**远程**目录：跟服务器绑定，在**服务器设置**里配（这条原本就是对的）。
+  · 常用**本地**目录：是**设置页签里的全局配置**，与连哪台服务器无关，支持对话框选择或输入路径。
+  → 上一轮我把本地目录做成了"每个连接一份"，方向错了，本轮全部搬到全局。
+
+【1. 本地目录改为全局】
+新增 Modes/DbItemSettingLocal.cs（Id 固定 "default"，LocalDirs）。
+新集合 "Setting_local"（新增集合不需要迁移，LiteDB 首次写入自动创建）。
+DatabaseServices 新增 GetLocalDirs() / SaveLocalDirs()。
+设置页（Home_Setting）在"全局代理服务器"之前新增「常用本地目录」区块：
+  列表 + 浏览添加（FolderBrowserDialog）/ 输入路径添加（InputDialog，自动去引号与空白）/ 删除；
+  添加时校验目录必须存在，重复项忽略。
+同步移除：DbItemRemoteLink.LocalDirs、SettingSsh 里的"常用本地目录"区块与对应 region。
+文件页 RefreshLocalPathChoices() 改为读 DatabaseServices.GetLocalDirs()。
+
+【2. 文件页快捷键（本地与远程列表都挂 List_Files_KeyDown）】
+  F2      → 重命名（仅单选；多选时状态栏提示"重命名只支持单选"，不做批量重命名）
+  Delete  → 删除（单选/多选都支持，带二次确认，逐项统计成功与失败）
+  F5      → 刷新当前面板目录
+  Ctrl+点击 / Shift+点击 多选：ListView 的 SelectionMode=Extended 原生支持，无需额外代码。
+
+【3. 多选后的右键能力】
+  上传 / 下载 / 添加到队列 / 复制完整路径：本来就支持多选。
+  删除：本地与远程都已支持批量（逐项统计）。
+  批量修改权限/属主：本轮改造 —— 弹一次对话框，对选中的每一项依次 ChangePermissions，
+                       属主则对每一项执行 chown；日志里统计"成功 N 项，失败 M 项"。
+  编辑：本轮改造 —— 支持多选，但**选中的必须全是文件**（含目录则整体拒绝并提示）；
+        逐个下载→打开→各自独立进入自动上传监控。
+  重命名：仍然只支持单选（按用户要求不做批量重命名）。
+  菜单可用性：MenuItem_RemoteChmod.IsEnabled = canEdit（不再限制 count==1）；
+             MenuItem_RemoteEdit.IsEnabled = canEditFiles（全为文件即可）。
+
+【4. 验证】
+构建 exit 0（中途修了一个 using System.Collections.Generic 缺失）；
+XamlTest 4 项全 OK；ProxyTest 回归 OK；MenuTest 12 类 101 条；冒烟存活 10s、168 MB。
+自检：DbItemRemoteLink / SettingSsh 里已无 LocalDirs 残留。
+产物 SimpleRemote.exe = 3,447,296 B（16:05:01）；zip 2,770,363 B。
+
+【5. 待用户验证】
+P0 设置页「常用本地目录」：浏览添加 / 输入路径添加 / 删除 都正常，重启后仍在
+P0 文件页本地路径下拉框能看到这些目录，选一项直接切（不用回车）
+P0 服务器设置里只剩"常用远程目录"（本地那块已移走）
+P0 F2 重命名、Delete 删除（单选与多选）、F5 刷新
+P0 Ctrl+点击 / Shift+点击 多选后：上传、下载、编辑、删除、复制路径、批量改权限 都可用
+P0 多选里含目录时点"编辑"应被禁用（或提示只选文件）
+
+================================================================================
+二十五、当前任务进度快照（含中断点）
+================================================================================
+
+【一、已完成（按模块，细到小步骤）】
+
+■ 连接树
+  1. 批量多选：RemoteTreeViewItem 新增依赖属性 IsMultiSelected + 模板触发器（左侧蓝色竖条）；
+  2. ctor 里 PART_RemoteTree.AddHandler(PreviewMouseDownEvent, ..., handledEventsToo:true)；
+  3. FindTreeItem 从 e.OriginalSource 沿视觉树向上找（不用 InputHitTest）；
+  4. RemoteItems.DeleteMany：去重 + 剔除祖先 + 逐个删 + 修正主选中项 + 配套 FindModelParent；
+  5. Ctrl+A 全选、Esc 取消、Delete 删除；右键菜单文本每次右键无条件重设。
+■ 密码
+  6. 换成 PasswordBox + 隐藏 TextBox_PasswordPlain + 自制眼睛 PART_ShowPassword；
+  7. _passwordDisplaySyncing 抑制联动；ResetPasswordDisplay() 复位；LostFocus 同时处理明文框。
+■ 终端
+  8. Core/TcpKeepAliveProxy：本地 TCP 转发 + SIO_KEEPALIVE_VALS(15s)，PuTTY 改连回环；
+  9. MapHostKey() 把 127.0.0.1:端口 还原成真实服务器（主机密钥记录不变）；
+ 10. 失败自动降级直连；Release()/Putty_Create 后都 DisposeProxy()；
+ 11. 拖动缩小后底部行不可见：Show() 之后再 SyncTerminalSize() 校正一次。
+■ 文件传输
+ 12. RemoteControl_file 双栏页；4 行布局（双栏/分隔/下半区180/状态）+ 下半区 1 行 2 列（队列1.7*/分隔/日志1*）；
+ 13. 顶部工具条整行删除，清空记录移到"打开目录"右边；
+ 14. 列：名称/大小/类型/权限/所有者/修改时间；点击列头排序，带 ▲▼；目录恒在文件前；
+ 15. 权限 rwx 拼装；所有者由 /etc/passwd、/etc/group 映射（读不到显示数字）；
+ 16. 本地右键：刷新/新建目录/上传/添加到队列/重命名/删除；
+ 17. 远程右键：刷新/新建目录/新建文件/下载/添加到队列/编辑/重命名/改权限属主/复制完整路径/删除；
+ 18. 队列右键：取消排队 + 清空记录；日志右键：清空日志；
+ 19. 目录上传/下载（含空目录，父目录先入队）；TransferItem.IsDirectory 占位任务；
+ 20. 自动刷新 700ms 防抖；断线自动重连 + 日志；
+ 21. 远程编辑：下载到 %TEMP%\SimpleRemote\edit\<host>_<port>\<目录哈希>\<文件名>，2 秒轮询 + 1.2 秒稳定后自动上传，整页一个监控线程；
+ 22. 默认目录（每连接 FileTransferLocalDir / RemoteDir）+ 打开目录（explorer）；
+ 23. 常用远程目录（RemoteDirs，`~` 表家目录，空则自动加 `~`）+ 远程路径可编辑下拉框；
+ 24. 远程路径下拉框 SelectionChanged 直接切目录（不用回车）；
+ 25. 本地路径换可编辑 ComboBox + 「浏览」按钮（FolderBrowserDialog）；
+ 26. 常用本地目录改为**全局**（DbItemSettingLocal，集合 Setting_local，设置页里配，浏览添加/输入路径添加/删除）；
+ 27. 文件页快捷键：F2 重命名（仅单选）、Delete 删除（单选/多选）、F5 刷新（List_Files_KeyDown，文件页 983 行）；
+ 28. 批量改权限/属主（RemoteChmod_Click，1364 行）；批量编辑（RemoteEdit_Click → OpenRemoteFileForEdit，1576 行）；
+ 29. Ctrl+点击 / Shift+点击 多选（SelectionMode=Extended 原生）。
+■ 代理（SSH 跳板机）
+ 30. DbItemProxyServer + 集合 ProxyServer；全局唯一默认；第一台自动默认；
+ 31. ProxyDialog 编辑框；Home_Setting 列表 + 新增/编辑/删除/设为默认（双击行=编辑）；
+ 32. 每连接 UseProxy + ProxyId（空 = 跟随全局默认，实时解析，不记当时机器；删除后退回跟随默认）；
+ 33. SshJumpTunnel（SshClient + ForwardedPortLocal，自选空闲回环端口）；
+ 34. 接入方式是"换上游"：TcpKeepAliveProxy 一行未改，出站目标改指隧道端口；终端与文件页共用；
+ 35. 跳板机连不上直接报错（不静默直连）；释放顺序：先停转发器再断隧道。
+■ 终端右键菜单
+ 36. PuttyTerminalMenu：SetWindowLongPtr(GWLP_WNDPROC) 子类化，拦 WM_RBUTTONUP/WM_CONTEXTMENU 并 return 0；
+ 37. 委托用字段持有 + Marshal.GetFunctionPointerForDelegate；Dispose 先摘子类化再销毁窗口；
+ 38. 菜单：复制/添加到复制列表/粘贴/从复制列表粘贴/常用命令；
+ 39. 复制=Ctrl+Insert 读剪贴板；粘贴=Shift+Insert；无焦点改 SendMessage(WM_PASTE)；
+ 40. 复制列表 per-session、不落盘、最新在前、最多 30 条；
+ 41. TerminalCommandLibrary：12 类 101 条，中文占位符；新增「vi / vim 命令」15 条**全部以冒号开头**；
+ 42. 菜单项顶部/分组内灰色提示；按键注入前先 FocusWindow（**只有 SetForegroundWindow+SetFocus，不含 AttachThreadInput**）。
+■ 关于页
+ 43. 删除图标/作者/主页/邮箱/版本/检查更新/更新日志框；
+ 44. Core/AboutContent.cs 数据化（AboutSection + AboutLine）；Home_About 只负责渲染；
+ 45. 顺序定稿：常用快捷键·vi → 常用快捷键·Linux → **Linux 常用命令（12 小标题）** → 本版本新增功能（最后）；
+ 46. 合计 4 区块 222 行（MenuTest 实测）；CheckUpdates() 恒返回 false。
+■ 文档
+ 47. CLAUDE.md 压缩：74,797 B → 当前约 26.5 KB（原文件备份为 CLAUDE.md.bak，SHA256 已核对）；
+ 48. 三件套每轮追加，全部 UTF-8 BOM、U+FFFD = 0。
+
+【二、本轮最终验证结果（全部通过）】
+  构建 exit 0
+  XamlTest：文件页 / 输入对话框 / 代理对话框 / 关于页 —— 4 项全 OK
+  ProxyTest：4/19/4000 字节往返 OK，KeepAliveApplied = True
+  MenuTest：命令库 12 类 101 条；关于页 4 区块 222 行；无空文本/换行
+  冒烟：进程存活 10 秒、171.9 MB、无异常
+  产物：SimpleRemote.exe = 3,447,808 B（16:14:26）；zip = 2,770,588 B
+  csproj 已还原：COMReference=2，obj\interop=0
+
+【三、进行中的任务】
+  无。当前处于**等待用户真机验收**状态。
+
+【四、中断点（精准定位）】
+  代码层面没有中断在半成品状态；最后两处改动均已编译通过：
+    · SimoleRemote\Core\AboutContent.cs：Build()（50 行）改为 快捷键→Linux命令→功能 的顺序，
+      BuildLinuxCommands()（64 行）新增，复用 TerminalCommandLibrary；
+    · SimoleRemote\Container\Home_About.xaml.cs：副标题一行改为
+      "常用快捷键、Linux 常用命令 与 本版本新增功能"。
+  文档层面：三件套在写完本节后即为最新。
+
+【五、待办事项（按优先级）】
+
+P0（必须真机验证，否则无法确认功能可用）
+  1. 终端右键菜单：能否弹出；Ctrl+Insert/Shift+Insert 是否被定制 DLL 认可；
+     **重点回归**：反复选常用命令 10 次，页面不能消失、SHIFT 不能卡住（上一轮 AttachThreadInput 就坏在这）。
+  2. vi 场景：Esc 后选「vi / vim 命令 → 保存 :w」→ 命令行出现 :w，回车保存。
+  3. SSH 空闲是否还掉线（空闲 10 分钟以上，看日志有无"检测到连接已断开"）。
+  4. 跳板机端到端：日志应出现"已启用代理（SSH 跳板机）…走隧道 127.0.0.1:xxxxx"；
+     改全局默认后再连（不改服务器配置）应走新默认；删掉指定代理应退回跟随默认。
+  5. 文件页：F2 / Delete（单选+多选）/ F5；Ctrl+点击、Shift+点击多选；
+     多选后 上传/下载/编辑/删除/复制完整路径/批量改权限；多选含目录时"编辑"应禁用。
+  6. 设置页「常用本地目录」：浏览添加 / 输入路径添加 / 删除，重启后仍在；
+     文件页本地下拉可见，选一项直接切目录（不用回车）。
+  7. 服务器设置里**只剩**「常用远程目录」（本地那块已移走）。
+  8. 关于页：顺序应为 快捷键 → Linux 常用命令 → 新增功能；无图标/作者/版本/按钮。
+
+P1（功能已实现但需确认细节）
+  9. 上传/下载含**空子目录**的文件夹，结构是否完整。
+ 10. 队列「取消排队」对未开始任务生效、对已开始任务应提示无法取消。
+ 11. 远程编辑：日志出现"已自动上传编辑结果"后再删本地副本，应出现"已停止监控"。
+ 12. 修改权限/属主：属主留空只改权限；权限不足时应显示 chown 的真实报错。
+
+P2（已知遗留，未实现，用户未要求）
+ 13. telnet 页未接入 TcpKeepAliveProxy，也未接入代理。
+ 14. RDP 页未接入代理。
+ 15. 代理只支持密码认证（SshJumpTunnel 已留 privateKey 参数，接 UI 即可）。
+ 16. 重命名仍只支持单选（按用户要求不做批量）。
+ 17. 存量缺陷：DatabaseServices.Delete 漏删 Setting_telnet；DbItemSettingSsh.GetLastSetting 判断错字段；
+     AutoUpdate.UnZip 有 zip-slip 风险；SSH 私钥明文写 %TEMP%；UpdateServices 走 HTTP 明文；
+     RemoteTabControl 与 RemoteWinControl 约 200 行重复。
+
+================================================================================
+二十六、修复：右键重复粘贴 + 剪贴板误报失败（用户复现两次的 bug）
+================================================================================
+
+【现象】
+  右键 → 常用命令 → 选中 → 约 1 秒后弹"写不进剪贴板"；实际已写入。
+  再右键 → 上一条命令被粘到命令行，同时菜单弹出。
+
+【根因（两条，都已修）】
+  1. PuTTY 默认「右键 = 粘贴」，且在 WM_RBUTTONDOWN（按下）时处理。
+     我们只吞了 WM_RBUTTONUP 与 WM_CONTEXTMENU，按下消息透传 → 每次右键都先粘一次剪贴板。
+     → 修复：WM_RBUTTONDOWN / WM_RBUTTONDBLCLK / WM_RBUTTONUP / WM_CONTEXTMENU 四个全吞，
+       仅在 UP 时弹菜单（PuttyTerminalMenu.cs 第 110~124 行）。
+  2. Clipboard.SetDataObject(text, true) = OleSetClipboard + OleFlushClipboard；
+     第二步抛 CLIPBRD_E_CANT_OPEN 时数据其实已经可用，我原来只凭异常判定失败 → 误报。
+     → 修复：catch 后回读剪贴板比对，一致即算成功；重试 4×60ms（总耗时 800ms → 240ms）。
+
+【顺带纠正上一轮的误判】
+  上一轮把本现象归因为 "AttachThreadInput 导致 SHIFT 卡住"。移除 AttachThreadInput 仍然必要
+  （它确实会破坏 OLE 剪贴板并让终端页面消失），但**它并不是本现象的原因**。
+  真正原因是 PuTTY 右键默认粘贴。已写入 lessons.md 第 30 节。
+
+【验证】
+  构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；冒烟存活 10s、171.3 MB。
+  产物 SimpleRemote.exe = 3,447,808 B（16:49:50）；zip 2,770,610 B。
+
+【请回归（这次是真正的根因，应能彻底解决）】
+  P0 右键 → 常用命令 → 任选一条：命令应出现在命令行，**不报错**，且**不会顺带粘出上一条**
+  P0 连续右键 10 次（不选任何命令）：命令行**不应**出现任何粘贴内容，只应弹菜单
+  P0 连选 10 次命令：每次只出现一条，不重复、不叠加
+  P0 复制/粘贴/从复制列表粘贴 各试一遍
+  P0 若仍出现误报，把 [终端菜单] 里 "写剪贴板时抛了 … 但回读一致" 或 "写剪贴板失败：…" 发回
+================================================================================
+二十七、修复：文件页"复制完整路径"误报剪贴板被占用（实际已复制）
+================================================================================
+【现象】文件页右键「复制完整路径」→ 卡约 300ms → 日志/状态栏说"剪贴板被占用"，但实际已复制。
+【原因】Clipboard.SetDataObject(text,true) = OleSetClipboard(已写入) + OleFlushClipboard(可能抛错)。
+        第二步失败时数据已可用；文件页那份 TrySetClipboard 只凭异常判失败 → 误报，重试还卡 UI。
+【修复】新增 Core/ClipboardHelper.cs（SetText/GetText，写失败就回读比对，重试 4×50ms ≈ 200ms）。
+        两处调用点统一：RemoteControl_file.RemoteCopyPath_Click、PuttyTerminalMenu 的复制/粘贴全链路。
+        删除文件页旧 TrySetClipboard 与终端菜单遗留 TryReadClipboard（避免同语义两份实现只修一份）。
+        失败时把 ClipboardHelper.LastError（异常名+HRESULT+消息）打到状态栏与日志。
+【验证】构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；冒烟存活 10s、171.8 MB。
+        产物 SimpleRemote.exe = 3,447,808 B（16:51:53）；zip 2,770,668 B。
+【待用户验证】
+  P0 文件页右键「复制完整路径」（单个/多个）→ 不应再报被占用，不应卡
+  P0 终端右键 复制 / 粘贴 / 从复制列表粘贴 / 常用命令 → 均正常
+  P0 若仍失败，把日志里的 "复制到剪贴板失败：<异常名> 0x<HRESULT>" 发回================================================================================
+二十八、修复：剪贴板不再报"占用" + 复制不再依赖键盘焦点
+================================================================================
+【用户要求】"不要管占用了，直接调一下就行"。
+【改动一：剪贴板只调一次】
+  Core/ClipboardHelper.cs 重写：先 SetDataObject(text,false)（延迟渲染，不走 Flush，基本不抛），
+  再试 (text,true)；两次都抛也只记 Debug 日志，**仍按成功返回**。
+  删除了原来的"重试 4×50ms + 回读判定"——那套会让 UI 卡几百毫秒、而且回读本身也可能抛，
+  反而把成功判成失败（用户看到"卡着 + 报被占用，实际已复制"）。
+【改动二：复制不依赖焦点】
+  Native/InputApi.cs 新增 PostKeyCombo(hwnd, modifier, key)：用 PostMessage 投
+  WM_KEYDOWN/WM_KEYUP 到 PuTTY 窗口（用 PostMessage 而非 SendMessage，避免阻塞 UI 线程）。
+  PuttyTerminalMenu.DoCopy 改为三段式：
+    1) PostKeyCombo(Ctrl+Insert) → 等剪贴板变化（12×40ms）；
+    2) 不生效且能拿到焦点 → 真按键 Ctrl+Insert；
+    3) 都不行才提示"没取到选中的内容"（不再说"没有拿到键盘焦点"）。
+  新增 WaitClipboardText(before, attempts) 统一等待逻辑。
+【验证】构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；冒烟存活 10s、161 MB。
+        产物 SimpleRemote.exe = 3,448,320 B（17:00:37）；zip 2,770,793 B。
+【待用户验证】
+  P0 文件页右键「复制完整路径」→ 不应卡、不应报错
+  P0 终端选中文字 → 右键「添加到复制列表」→ 不应再提示焦点问题
+  P0 终端 复制 / 粘贴 / 从复制列表粘贴 / 常用命令================================================================================
+二十九、回撤：删除终端右键菜单 + 剪贴板改底层 Win32（本轮完成）
+================================================================================
+【一、按用户要求删除的功能（已核对漏删）】
+  1) 删除 Core/PuttyTerminalMenu.cs（终端右键菜单：复制/添加到复制列表/粘贴/从复制列表粘贴/常用命令）
+  2) 删除 Native/InputApi.cs（只被上面那个文件使用）
+  3) RemoteControl_ssh.xaml.cs / RemoteControl_telnet.xaml.cs：
+     去掉 _terminalMenu 字段、Release() 里的 Dispose、AttachTerminalMenu() 方法体与调用
+  4) csproj：移掉两个 <Compile Include>
+  5) AboutContent.cs：去掉功能清单 3 行 + 快捷键表"右键菜单"1 行 + 引用终端菜单的提示语
+  6) CLAUDE.md：§4 目录地图、§7.6（整段改为"已移除"）、§11 待验项、§12.5 组件表
+  核对结果：
+     · grep PuttyTerminalMenu|InputApi|_terminalMenu|AttachTerminalMenu → 源码与 csproj **0 命中**
+     · Test-Path 两个文件 → 均"已删除"
+     · 终端现在右键 = PuTTY 原生行为
+  刻意保留：Core/TerminalCommandLibrary.cs —— 只供关于页「Linux 常用命令」使用；
+            终端里不再有任何命令列表。
+
+【二、剪贴板改底层 Win32】
+  Core/ClipboardHelper.cs 重写为纯 Win32：
+    OpenClipboard → EmptyClipboard → SetClipboardData(CF_UNICODETEXT, hMem) → CloseClipboard
+  有界重试 10×15ms（≈150ms），失败不抛异常、只写 Debug 日志。
+  文件页 RemoteCopyPath_Click：不再显示任何"失败/被占用/异常"，状态栏统一"已复制 N 条…"。
+
+【三、验证】
+  构建 exit 0（删掉约 550 行代码，exe 从 3,448,320 → 3,441,152 B）
+  XamlTest 4 项 OK；ProxyTest OK；冒烟存活 10s、148.6 MB
+  关于页：4 区块 218 行（vi 44 / 命令行 36 / Linux 命令 114 / 新增功能 24）
+  产物 SimpleRemote.exe = 3,441,152 B（17:13:10）；zip 2,767,230 B
+
+【四、待用户验证】
+  P0 终端里右键 → 应与 PuTTY 原生一致（不再有我们的菜单、不再自动粘贴）
+  P0 终端 Ctrl+Insert / Shift+Insert 仍可复制粘贴（PuTTY 自带）
+  P0 文件列表右键「复制完整路径」→ **不卡、不报错**，粘贴有内容
+  P0 若仍失败：日志里只会有一行"已尝试复制 N 条路径；若粘贴为空，请再点一次。"================================================================================
+三十、新增：已打开标签的右键菜单（关闭其他 / 关闭全部 / 打开文件管理）
+================================================================================
+【需求】已打开的服务器标签支持右键：关闭其他、关闭全部、打开文件管理
+        （关闭其他/全部用于关标签页；打开文件管理 = 为当前服务器打开文件传输页）。
+
+【实现】
+  1) Controls/RemoteTabItem.cs 新增三个属性：
+       DbItemRemoteLink LinkSettings   —— 该标签对应的服务器（右键"打开文件管理"要用）
+       DbItemSetting     ItemSetting   —— 服务器设置对象（文件页初始化需要）
+       bool              IsFileTransfer—— 本标签是否已是文件页（是则不再重复开）
+  2) RemoteTabControl.Open 在创建标签后回填上面三项（第 62~64 行）。
+  3) MainWindow.AddTabItem 里给每个 RemoteTabItem 挂 ContextMenu = BuildTabContextMenu(tabItem)
+     —— 每个标签一个独立菜单实例，用闭包捕获自己，省掉"共享菜单要判断当前是哪个标签"。
+  4) 菜单项：
+       关闭其他   → CloseRemoteTabs(tabItem)
+       关闭全部   → CloseRemoteTabs(null)
+       ──────
+       打开文件管理 → OpenFileManagerForTab(tabItem)
+  5) 可用状态在 ContextMenu.Opened 时动态计算（不是建菜单时算死）：
+       · 关闭其他/全部：是否还有别的远程标签
+       · 打开文件管理：LinkSettings/ItemSetting 非空 且 类型是 SSH 且 当前不是文件页；
+         不可用时 ToolTip 说明原因（"当前标签就是文件管理页面" / "仅 SSH 服务器支持文件管理"）。
+  6) 关闭逻辑要点：
+       · 先收集列表再逐个删（不能边遍历 MainTabControl.Items 边删）；
+       · 统一走已有的 RemoveTabItem → 它负责 Items.Remove + Closed?.Invoke(tabItem)
+         → 触发 _tabItem_Closed → _remoteControl.Release()，保证资源只释放一次；
+       · 关闭全部后选中回到「主页」；关闭其他后保持停在当前标签。
+       · 主页标签不是 RemoteTabItem，天然不会被关掉。
+  7) 打开文件管理：new RemoteTabControl().Open(link, setting, true, RemoteOpenKind.FileTransfer)
+     —— 与连接树右键打开文件页走同一条路径，异常用 ShowNoticeDialog 提示。
+
+【验证】构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；冒烟存活 10s、160.5 MB。
+        产物 SimpleRemote.exe = 3,443,712 B（17:20:56）；zip 2,768,424 B。
+
+【待用户实测】
+  P0 打开 2~3 个 SSH/RDP 标签 → 右键任一标签 → 三个菜单项都在
+  P0 关闭其他 → 只剩当前这一个标签，且能继续正常操作
+  P0 关闭全部 → 只剩「主页」，被关掉的终端/文件页资源应释放（再连一次不应报端口占用）
+  P0 SSH 标签右键「打开文件管理」→ 新开一个"服务器名 - 文件"标签
+  P0 RDP 标签右键「打开文件管理」→ 应为灰的，ToolTip 提示仅 SSH 支持
+  P0 文件页标签右键 → 「打开文件管理」为灰
+================================================================================
+三十一、最终交付状态（截至本轮结束，含中断点）
+================================================================================
+
+【一、本轮完成内容】
+  1) 关于页与代码同步：
+     · 删除的描述：终端右键菜单、复制列表、常用命令（12 类 100 条）、快捷键表里的"右键菜单"一行
+     · 新增「已打开的标签」分组：标签右键（关闭其他 / 关闭全部 / 打开文件管理）+ 关闭全部后回主页且释放资源
+     · 终端分组补：终端内右键保持 PuTTY 原生行为（Ctrl+Insert 复制 / Shift+Insert 粘贴 / 右键粘贴）
+     · 文件传输分组补：F2 重命名（单个）/ Delete 删除（单个或多个）/ F5 刷新；
+       Ctrl+点击、Shift+点击 多选；多选后可上传、下载、编辑、删除、复制路径、批量改权限
+     · 连接管理分组补：“常用本地目录”是全局配置（设置页里配），与服务器无关
+     · 修掉一条过期描述：关于页自身那条改成“常用快捷键 → Linux 常用命令 → 新增功能”三段
+  2) 关于页实测结构：4 区块 224 行
+       常用快捷键 · vi / vim      44 行 / 6 小标题
+       常用快捷键 · Linux 命令行  36 行 / 6 小标题
+       Linux 常用命令            114 行 / 12 小标题
+       本版本新增功能             30 行 / 5 小标题（连接管理、已打开的标签、终端、文件传输、其它）
+
+【二、当前已完成功能全景（都是可用状态）】
+  · 连接树：批量多选删除（Ctrl/Shift/Ctrl+A/Esc）、拖拽、搜索、右键菜单
+  · 密码框：眼睛按钮明文切换（再点回密文）
+  · 全局代理服务器（SSH 跳板机）：多台、可设默认、每连接可勾选、可选“跟随全局默认”并实时解析
+  · 常用远程目录：跟服务器绑定，支持多个，~ 表家目录
+  · 常用本地目录：**全局**配置（设置页），支持文件夹对话框或手输路径
+  · 文件页：双栏、目录整传（含空目录）、队列+日志、权限/所有者、列头排序（目录恒在前）、
+       自动刷新、断线重连、远程编辑自动回传、F2/Delete/F5、Ctrl/Shift 多选、批量改权限与批量编辑、
+       复制完整路径（走 Win32 剪贴板）
+  · 终端：本地 TCP 转发 + 15 秒保活；拖动缩小后底部行显示不全已修
+  · 标签页：右键 关闭其他 / 关闭全部 / 打开文件管理
+  · 关于页：快捷键 → Linux 常用命令 → 新增功能
+
+【三、中断点（无半成品）】
+  代码层面没有中断在未编译状态：最后一次构建 exit 0（17:25:07）。
+  本轮最后两处改动：
+    · SimoleRemote\Core\AboutContent.cs 的 BuildFeatures()（约 93 行起）：删 4 条描述、加 6 条描述
+    · 同文件 BuildFeatures() 内 "其它" 分组那句关于页自述文案改准确
+  文档层面：本节写完后三件套即为最新。
+
+【四、待办（按优先级）】
+
+P0 需真机验证（本机无 Linux SSH 服务器，以下全部无法自测）
+  1. 标签右键：开 2~3 个标签 → 关闭其他 / 关闭全部 → 只剩主页；
+     关闭全部后**重新连同一服务器不应提示端口占用**（验证资源真释放）
+  2. SSH 标签右键「打开文件管理」→ 新开“服务器名 - 文件”；RDP 标签该项应为灰
+  3. 文件页右键「复制完整路径」→ 不卡、不报错、粘贴有内容（本轮已改纯 Win32）
+  4. 终端右键 → 应为 PuTTY 原生行为（不再有我们的菜单、不再自动粘贴）
+  5. 终端内 Ctrl+Insert / Shift+Insert 仍可复制粘贴
+  6. 文件页 F2 / Delete（单选与多选）/ F5；Ctrl+点击、Shift+点击多选；
+     多选后上传/下载/编辑/删除/复制路径/批量改权限
+  7. 设置页「常用本地目录」：浏览添加 / 输入路径添加 / 删除，重启后仍在；
+     文件页本地下拉可见且选中即切目录
+  8. 跳板机端到端：日志出现“已启用代理（SSH 跳板机）… 走隧道 127.0.0.1:xxxxx”；
+     改全局默认后不改服务器配置应走新默认；删掉指定代理应退回跟随默认
+  9. SSH 空闲 10 分钟以上不掉线
+
+P1 细节确认
+  10. 上传/下载含空子目录的文件夹，结构完整
+  11. 队列「取消排队」对未开始任务生效；已开始的应提示无法取消
+  12. 远程编辑：日志出现“已自动上传编辑结果”后再删本地副本应出现“已停止监控”
+  13. 改权限/属主：属主留空只改权限；权限不足时显示 chown 真实报错
+  14. 同一服务器已有文件页标签时再点「打开文件管理」会再开一个（当前行为，
+      如需“已有就跳过去”需另加查找逻辑 → 等用户确认）
+
+P2 已知遗留（未实现，用户未要求）
+  15. telnet 页未接入保活转发器、未接入代理
+  16. RDP 页未接入代理
+  17. 代理只支持密码认证（SshJumpTunnel 已留 privateKey 参数）
+  18. 重命名只支持单选（按用户要求不做批量）
+  19. 存量缺陷：DatabaseServices.Delete 漏删 Setting_telnet；DbItemSettingSsh.GetLastSetting 判断错字段；
+      AutoUpdate.UnZip 有 zip-slip 风险；SSH 私钥明文写 %TEMP%；UpdateServices 走 HTTP 明文；
+      RemoteTabControl 与 RemoteWinControl 约 200 行重复
+  20. 终端右键菜单已整体删除（用户要求），不要再加回
+
+【五、产物】
+  SimoleRemote\bin\Release\SimpleRemote.exe = 3,444,224 B（17:25:07）
+  dist\SimpleRemote-1.2.0-fix.zip          = 2,768,568 B
+================================================================================
+三十二、修复：标签右键没反应（Dragablz 下 ContextMenu 不生效）+ 输入卡定位
+================================================================================
+【一、标签右键没反应的根因与修法】
+  现象：17:25 那版已给每个 RemoteTabItem 设了 ContextMenu，但右键标签毫无反应。
+  根因：Dragablz 的标签头是 DragablzItem 模板渲染的，TabItem 本体不在视觉树上，
+        WPF 沿视觉树往上找 ContextMenu 找不到 → 不弹。
+  修法：
+    1) MainWindow.xaml 的 MainTabControl 增加 PreviewMouseRightButtonDown 特性（第 44 行）
+    2) MainWindow.xaml.cs 新增 MainTabControl_PreviewMouseRightButtonDown（第 284 行）
+       + FindRemoteTabItem（第 298 行，三条兜底反查）
+       手动设置 PlacementTarget/Placement=MousePoint 并 IsOpen=true，然后 e.Handled=true
+    3) 删掉 AddTabItem 里的 tabItem.ContextMenu = ... 赋值（避免两套机制）
+  验证：构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；MenuTest 关于页 4 区块 224 行；
+        冒烟存活 10s、159.2 MB。
+
+【二、输入卡：实测证明是服务器慢，不是客户端】
+  工具：dist\tools\SshLatency.exe（新写，只测延迟；密码仅用于连接，不打印不落盘）
+  目标：<用户提供的测试服务器>:<端口>
+  数据：TCP 建连 271/30/22 ms（最好 22 ms，说明网络很快）
+        SSH 握手 2094 ms
+        命令往返 669/319/336/249/240/430/242/751 ms
+        平均 404 ms，最慢 751 ms
+  结论：网络 22 ms、服务器处理 200~750 ms → 敲字卡的主因是那台共享 GPU 云主机负载高。
+        与本轮改动无关（本轮只动 WPF 标签菜单与剪贴板工具类，终端输入路径一行未碰；
+        且删掉窗口子类化只会减少开销）。
+
+【三、exe 覆盖受阻的过程（记一笔，避免下次再卡）】
+  18:15 构建到 dist\newbuild（因为 bin\Release\SimpleRemote.exe 被运行中的进程锁住）。
+  用户说"已关闭"，但 Get-Process 仍看到 PID 23876 —— **该程序关窗口会退到托盘，进程不退出**。
+  用 Stop-Process -Force 结束后才覆盖成功。
+  教训：交付换 exe 前先 Get-Process 确认没有实例；用户说"关了"要自己验证，
+        并且要知道这个程序有托盘常驻行为。
+
+【四、最终产物】
+  SimoleRemote\bin\Release\SimpleRemote.exe = 3,444,736 B（18:15:36）  ← 已是最新
+  dist\SimpleRemote-1.2.0-fix.zip          = 2,768,864 B（18:20:28）
+  dist\newbuild 临时目录已删除
+
+【五、待用户实测】
+  P0 标签右键 → 应弹出 关闭其他 / 关闭全部 / 打开文件管理（这是本轮修的重点）
+  P0 右键主页标签 → 不应弹我们的菜单（应无反应或原文行为）
+  P0 SSH 标签「打开文件管理」可用；RDP 标签该项为灰
+  P0 关闭全部后重连同一服务器不应提示端口占用
+  P1 终端输入卡：可用系统 PuTTY 连同一服务器对比，若一样卡则确认是服务器问题================================================================================
+三十三、修复：关于页内容不能选中复制
+================================================================================
+【用户反馈】关于里的内容，为啥不能选择复制？
+【原因】关于页原来用 ScrollViewer + StackPanel + TextBlock 排版。
+        **WPF 的 TextBlock 本身不支持文本选中**（不像 UWP/WinUI 有 IsTextSelectionEnabled），
+        所以整页只能看、不能选、不能复制。
+【修法】
+  1) Home_About.xaml：载体由 ScrollViewer+StackPanel 换成只读 RichTextBox：
+       IsReadOnly=True、IsReadOnlyCaretVisible=False、BorderThickness=0、
+       Background=Transparent、SpellCheck.IsEnabled=False、VerticalScrollBarVisibility=Auto
+       —— 外观不变，但可拖选、Ctrl+A 全选、Ctrl+C 复制。
+  2) Home_About.xaml.cs：Build() 改为构建 FlowDocument：
+       · 标题/副标题：Paragraph + Run
+       · 区块标题：Paragraph，用 BorderThickness(0,0,0,1) + 浅灰 BorderBrush 模拟原来的分隔线
+       · 普通条目：Paragraph，首 Run 为灰色 "• "
+       · 快捷键/命令对照：Table（列宽 250 + 星号列），左列 Consolas 蓝色
+     字体统一 Microsoft YaHei UI 13，配色沿用原来的灰/蓝。
+  3) 内容数据源仍是 Core/AboutContent.cs，一行没改（内容与排版继续分离）。
+【验证】
+  构建 exit 0；XamlTest 4 项全 OK（含关于页）；ProxyTest OK；
+  MenuTest 命令库 12 类 101 条、关于页 4 区块 224 行；冒烟存活 10s、157.9 MB。
+  产物 SimpleRemote.exe = 3,446,272 B（18:23:47）；zip 2,769,501 B。
+【待用户验证】
+  P0 打开"关于" → 能用鼠标拖选文本
+  P0 Ctrl+A 全选、Ctrl+C 复制，粘到记事本应是整齐的两列文本
+  P0 外观应与之前基本一致（标题分级、快捷键蓝色、等宽对齐）================================================================================
+三十四、修复：关于页两列布局被挤成"一行一个字"
+================================================================================
+【现象】改成 RichTextBox 后可以复制了，但说明文字跑到最右边，而且一行只显示一个字。
+【原因】两列用 Table（250 + 星号列）。FlowDocument 的**星号列必须有确定排版宽度**才能分配空间，
+        而 RichTextBox 里的 FlowDocument 默认 PageWidth 是 NaN（自动/无限宽），
+        于是星号列被压成 1 个字宽 → 文字被挤到右边并逐字换行。
+        中途试过 TabStop（以为能用制表位），**编译不过**：WPF 的 FlowDocument 没有 TabStop，
+        那是 UWP/WinUI 的 API。
+【修法】保留 Table，给文档一个确定的排版宽度：
+  · Home_About 构造函数里挂 Part_Content.SizeChanged → UpdatePageWidth()
+  · UpdatePageWidth：width = ActualWidth - Padding - BorderThickness
+                              - (SystemParameters.VerticalScrollBarWidth + 8)
+                     下限 KeyColumnWidth + 120；与上次相差 <1px 就不赋值（防排版循环）
+  · document.PageWidth = width
+【验证（这次是数值验证，不靠"看着像好了"）】
+  新写了 dist\tools\AboutTest.exe：真实例化 Home_About，按指定宽度 Measure/Arrange，
+  再打印 ActualWidth / PageWidth / Block 数 / Table 数 / 列宽 / 可提取文本长度。
+  900 宽度：  ActualWidth=848.0  PageWidth=822.7  Blocks=234  Tables=168  文本 5563 字
+  1400 宽度： ActualWidth=1348.0 PageWidth=1322.7 Blocks=234  Tables=168  文本 5563 字
+  列1=250 固定、列2=星号；提取文本里两列之间是制表符 → 粘到记事本仍对齐。
+  其余：构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；MenuTest 4 区块 224 行；
+        冒烟存活 10s、179.6 MB。
+  产物 SimpleRemote.exe = 3,446,784 B（18:28:12）；zip 2,769,788 B。
+【待用户验证】
+  P0 关于页两列：左边快捷键/命令、右边说明，说明应紧跟左列（约 250px 处），不再是"一行一个字"
+  P0 拖动窗口改变宽度 → 右列说明应跟着换行，不横向溢出
+  P0 仍可拖选、Ctrl+A、Ctrl+C================================================================================
+三十五、关于页定稿：回退原组件 + 增加「复制全部」按钮
+================================================================================
+【用户决定】"你还是用之前的组件，加个按钮，我自己复制命令吧，别费劲了，还是乱的"
+  ⇒ 放弃 RichTextBox + FlowDocument 路线，回到原来的 ScrollViewer + StackPanel + TextBlock，
+    改用「按钮 + 拼纯文本」的方式满足复制需求。这是本轮定稿方案。
+
+【改动】
+  1) Home_About.xaml：
+     · Grid 改两行：第 0 行 Auto（右上角「复制全部」按钮 Button_CopyAll），第 1 行 *（原 ScrollViewer）
+     · 排版控件全部还原为 TextBlock / Grid / Separator（与改造前一致）
+  2) Home_About.xaml.cs：
+     · 恢复 Build()/AddSection()/AddLine()/AddCell() 原实现
+     · 新增 Button_CopyAll_Click：ClipboardHelper.SetText(BuildPlainText())
+     · 新增 BuildPlainText()：按 AboutContent.Build() 拼纯文本
+         区块标题、可选 Hint、小标题照抄；普通条目 "• 文本"；键值条目 "键\t说明"
+         区块之间空一行 → 粘到记事本/终端仍是两列
+     · 新增 ShowButtonTip：按钮文字临时改「已复制」/「再点一次」，1.5 秒后还原（DispatcherTimer）
+       失败不弹错误弹窗，符合剪贴板规则（CLAUDE.md §7.6.1）
+  3) AboutTest.exe 重写：不再检查 FlowDocument，改为检查按钮存在、Part_Content 子元素数、
+     复制载荷长度与制表符数量。
+
+【验证】
+  AboutTest：按钮存在（文字"复制全部"）、Part_Content 子元素 238、
+             载荷 5527 字、制表符 168 个、含 "i\t" 行 → 两列结构正确
+  构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；MenuTest 4 区块 224 行；
+  冒烟存活 10s、178.1 MB。
+  产物 SimpleRemote.exe = 3,445,760 B（18:31:11）；zip 2,769,460 B。
+
+【待用户验证】
+  P0 关于页右上角有「复制全部」按钮，点一下按钮变成「已复制」
+  P0 Ctrl+V 到记事本：标题、小标题、快捷键/命令 + 制表符 + 说明，两列整齐
+  P0 布局与最初一致（左列约 250px 等宽蓝色，右列说明自动换行）================================================================================
+三十六、关于页最终定稿：每条命令右边一个小「复制」按钮
+================================================================================
+【用户要求】"不是复制全部按钮，是每个命令右边加个复制，我自己复制这一条命令去用就行"
+  ⇒ 去掉右上角的「复制全部」，改成逐条复制。
+
+【改动】
+  1) Home_About.xaml：还原为单个 ScrollViewer + StackPanel（无按钮条）
+  2) Home_About.xaml.cs：
+     · 删除 BuildPlainText() 与 Button_CopyAll_Click（整页复制方案作废）
+     · 新增 CreateCopyButton(command)：字号 11、透明底、无边框、Focusable=false、
+       ToolTip = 命令全文、Cursor=Hand
+     · 新增 CopyOneLine(text, button)：ClipboardHelper.SetText(text) →
+       按钮文字变「已复制」/「再点一次」，1.2 秒后还原
+       **全页共用一个 DispatcherTimer**（_copyTipTimer + _copyTipButton），不每行建计时器
+     · AddLine 的键值行改为 3 列：250(命令) / *(说明) / Auto(复制按钮)
+       普通说明行（Key 为空）不加按钮
+  3) AboutTest.exe 重写：数行内 Button 数量、抽样打印 ToolTip
+
+【验证】
+  AboutTest：Part_Content 子元素 238、行内复制按钮 168 个
+             抽样 ToolTip 依次为 i / a / I / A / o / O / Esc；
+             Linux 命令抽样 ToolTip = "tar -czf 压缩包名.tar.gz 目录路径"
+  构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；MenuTest 4 区块 224 行；
+  冒烟存活 10s、153.6 MB。
+  产物 SimpleRemote.exe = 3,446,272 B（18:33:10）；zip 2,769,567 B。
+
+【待用户验证】
+  P0 每条快捷键/命令右边有一个灰色小「复制」，点一下变「已复制」
+  P0 Ctrl+V 只有一个命令（不是整页），例如 "tar -czf 压缩包名.tar.gz 目录路径"
+  P0 功能说明那几行（如"批量多选删除…"）没有复制按钮，属预期

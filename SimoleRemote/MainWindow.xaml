@@ -41,7 +41,7 @@
             Grid.ColumnSpan="3"
             Margin="0,-30,0,0"
             ConsolidateOrphanedItems="True"
-            FixedHeaderCount="1"
+            PreviewMouseRightButtonDown="MainTabControl_PreviewMouseRightButtonDown" FixedHeaderCount="1"
             FontSize="12"
             ShowDefaultCloseButton="True">
             <TabItem x:Name="TabItem_Home" Header="主页" />

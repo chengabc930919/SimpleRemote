@@ -18,6 +18,8 @@ namespace SimpleRemote.Core
         private static LiteCollection<DbItemSettingTelnet> _tableSetting_telnet;
         private static LiteCollection<DbSshHostKeys> _tableSshHostKeys;
         private static LiteCollection<DbPuttyColor> _tablePuttyColor;
+        private static LiteCollection<DbItemProxyServer> _tableProxyServer;
+        private static LiteCollection<DbItemSettingLocal> _tableSettingLocal;
 
         /// <summary>
         /// 判断指定的数据库密码是否正确
@@ -73,6 +75,9 @@ namespace SimpleRemote.Core
                 _tableSetting_telnet = _litedb.GetCollection<DbItemSettingTelnet>("Setting_telnet");
                 _tableSshHostKeys = _litedb.GetCollection<DbSshHostKeys>("SshHostKeys");
                 _tablePuttyColor = _litedb.GetCollection<DbPuttyColor>("PuttyColor");
+                //新增集合不需要迁移：LiteDB 会在第一次写入时自动创建
+                _tableProxyServer = _litedb.GetCollection<DbItemProxyServer>("ProxyServer");
+                _tableSettingLocal = _litedb.GetCollection<DbItemSettingLocal>("Setting_local");
 
                 #region 数据库升级
 
@@ -388,5 +393,138 @@ namespace SimpleRemote.Core
             }
             return false;
         }
+
+        #region 全局本地设置（常用本地目录）
+
+        private const string LocalSettingId = "default";
+
+        /// <summary>
+        /// 取全局常用本地目录。这是**全局**配置，不跟服务器绑定。
+        /// </summary>
+        public static List<string> GetLocalDirs()
+        {
+            if (_tableSettingLocal == null) return new List<string>();
+
+            DbItemSettingLocal document = _tableSettingLocal.FindById(LocalSettingId);
+            if (document == null || document.LocalDirs == null) return new List<string>();
+            return document.LocalDirs;
+        }
+
+        public static void SaveLocalDirs(List<string> dirs)
+        {
+            if (_tableSettingLocal == null) return;
+
+            DbItemSettingLocal document = new DbItemSettingLocal
+            {
+                Id = LocalSettingId,
+                LocalDirs = dirs ?? new List<string>()
+            };
+
+            if (_tableSettingLocal.FindById(LocalSettingId) == null)
+            {
+                _tableSettingLocal.Insert(document.Id, document);
+            }
+            else
+            {
+                _tableSettingLocal.Update(document.Id, document);
+            }
+        }
+
+        #endregion
+        #region 全局代理服务器（SSH 跳板机）
+
+        /// <summary>
+        /// 获取全部代理服务器，默认的那台排在最前。
+        /// </summary>
+        public static List<DbItemProxyServer> GetProxyServers()
+        {
+            List<DbItemProxyServer> list = new List<DbItemProxyServer>();
+            if (_tableProxyServer == null) return list;
+
+            foreach (DbItemProxyServer item in _tableProxyServer.FindAll())
+            {
+                if (item.Port <= 0) item.Port = 22;
+                list.Add(item);
+            }
+
+            list.Sort((a, b) =>
+            {
+                if (a.IsDefault != b.IsDefault) return a.IsDefault ? -1 : 1;
+                return string.Compare(a.DisplayText, b.DisplayText, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+
+        public static DbItemProxyServer GetProxyServer(string id)
+        {
+            if (_tableProxyServer == null || string.IsNullOrEmpty(id)) return null;
+            return _tableProxyServer.FindById(id);
+        }
+
+        /// <summary>
+        /// 取当前的默认代理服务器。注意这是**每次实时解析**的，
+        /// 服务器配置里那个"默认"不是一个固定 IP，而是"跟着全局默认走"。
+        /// </summary>
+        public static DbItemProxyServer GetDefaultProxyServer()
+        {
+            if (_tableProxyServer == null) return null;
+
+            foreach (DbItemProxyServer item in _tableProxyServer.FindAll())
+            {
+                if (item.IsDefault) return item;
+            }
+            return null;
+        }
+
+        /// <summary>新增或更新一台代理服务器</summary>
+        public static bool SaveProxyServer(DbItemProxyServer document)
+        {
+            if (_tableProxyServer == null || document == null) return false;
+
+            if (string.IsNullOrEmpty(document.Id)) document.Id = ObjectId.NewObjectId().ToString();
+
+            if (document.IsDefault)
+            {
+                //保证全局只有一台默认
+                foreach (DbItemProxyServer item in _tableProxyServer.FindAll())
+                {
+                    if (item.Id == document.Id || !item.IsDefault) continue;
+                    item.IsDefault = false;
+                    _tableProxyServer.Update(item);
+                }
+            }
+
+            if (_tableProxyServer.FindById(document.Id) == null)
+            {
+                _tableProxyServer.Insert(document.Id, document);
+            }
+            else
+            {
+                _tableProxyServer.Update(document.Id, document);
+            }
+            return true;
+        }
+
+        /// <summary>设为默认；id 为空表示取消所有默认</summary>
+        public static void SetDefaultProxyServer(string id)
+        {
+            if (_tableProxyServer == null) return;
+
+            foreach (DbItemProxyServer item in _tableProxyServer.FindAll())
+            {
+                bool shouldBeDefault = !string.IsNullOrEmpty(id) && item.Id == id;
+                if (item.IsDefault == shouldBeDefault) continue;
+                item.IsDefault = shouldBeDefault;
+                _tableProxyServer.Update(item);
+            }
+        }
+
+        public static bool DeleteProxyServer(string id)
+        {
+            if (_tableProxyServer == null || string.IsNullOrEmpty(id)) return false;
+            return _tableProxyServer.Delete(id);
+        }
+
+        #endregion
     }
 }

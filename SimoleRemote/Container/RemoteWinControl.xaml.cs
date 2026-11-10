@@ -51,10 +51,17 @@ namespace SimpleRemote.Container
 
         public void Open(DbItemRemoteLink linkSettings, DbItemSetting itemSetting, bool jump)
         {
+            Open(linkSettings, itemSetting, jump, RemoteOpenKind.Terminal);
+        }
+
+        /// <summary>按用途打开：终端 或 文件上传下载</summary>
+        public void Open(DbItemRemoteLink linkSettings, DbItemSetting itemSetting, bool jump, RemoteOpenKind kind)
+        {
+            bool isFile = kind == RemoteOpenKind.FileTransfer;
             _itemRemoteLink = linkSettings;
             if (linkSettings.Password == null) linkSettings.Password = "";
 
-            Title = linkSettings.Name;
+            Title = isFile ? $"{linkSettings.Name} - 文件" : linkSettings.Name;
             Window mainWindow = Application.Current.MainWindow;
             Width = linkSettings.ExternalWindowWidth > MinWidth ? linkSettings.ExternalWindowWidth : mainWindow.Width;
             Height = linkSettings.ExternalWindowHeight > MinHeight ? linkSettings.ExternalWindowHeight : mainWindow.Height;
@@ -62,15 +69,19 @@ namespace SimpleRemote.Container
             try
             {
                 Show();
-                if (linkSettings.Type == (int)RemoteType.rdp)
+                if (isFile)
+                {
+                    _remoteControl = new RemoteControl_file(this);
+                }
+                else if (linkSettings.Type == (int)RemoteType.rdp)
                 {
                     _remoteControl = new RemoteControl_rdp(this);
                 }
-                if (linkSettings.Type == (int)RemoteType.ssh)
+                else if (linkSettings.Type == (int)RemoteType.ssh)
                 {
                     _remoteControl = new RemoteControl_ssh(this);
                 }
-                if (linkSettings.Type == (int)RemoteType.telnet)
+                else if (linkSettings.Type == (int)RemoteType.telnet)
                 {
                     _remoteControl = new RemoteControl_telnet(this);
                 }
@@ -89,8 +100,8 @@ namespace SimpleRemote.Container
                 _remoteControl.FullScreen = FullScreen;
                 _remoteControl.MouseMoveProc = MouseMoveProc;
 
-                _remoteControl.Connect(linkSettings, itemSetting.GetLastSetting());
-                _startFullScreen = itemSetting.GetIsFullscreen();
+                _remoteControl.Connect(linkSettings, isFile ? null : itemSetting.GetLastSetting());
+                if (!isFile) _startFullScreen = itemSetting.GetIsFullscreen();
             }
             catch (Exception e)
             {
@@ -104,6 +115,8 @@ namespace SimpleRemote.Container
         public bool FullScreen(bool state)
         {
             if (!_isConntec) return false;
+            //文件上传下载页面不需要全屏
+            if (_remoteControl != null && !_remoteControl.SupportFullScreen) return false;
             if (_fullScreen == state) return true;
 
             _fullScreen = state;

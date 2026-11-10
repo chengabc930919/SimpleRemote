@@ -47,6 +47,17 @@ namespace SimpleRemote.Controls
             set { SetValue(TypeProperty, value); }
         }
 
+        //批量选择状态。TreeView 原生只支持单选，这里用独立的依赖属性表达
+        //"被加入批量集合"，与主选中项互不影响，供模板做高亮。
+        private static DependencyProperty MultiSelectedProperty = DependencyProperty.Register("IsMultiSelected", typeof(bool), typeof(RemoteTreeViewItem), new PropertyMetadata(false));
+
+        /// <summary>是否处于批量选择状态（用于批量删除）</summary>
+        public bool IsMultiSelected
+        {
+            get { return (bool)GetValue(MultiSelectedProperty); }
+            set { SetValue(MultiSelectedProperty, value); }
+        }
+
         /// <summary>开始编辑控件的名称,资源在控件加载完毕后才有效</summary>
         public void HeaderEdit(CancelEditEventHandler EditHeaderClosing)
         {

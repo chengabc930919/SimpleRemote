@@ -1,4 +1,5 @@
-﻿using SimpleRemote.Modes;
+﻿using SimpleRemote.Core;
+using SimpleRemote.Modes;
 using SimpleRemote.Native;
 using System;
 using System.Diagnostics;
@@ -17,6 +18,8 @@ namespace SimpleRemote.Container
     /// </summary>
     public partial class RemoteControl_telnet : BaseRemoteControl
     {
+        /// <summary>终端右键菜单（复制 / 粘贴 / 常用命令）</summary>
+
         private const int ERROR_NOTIC = 0;
         private const int ERROR_FATAL = 1;
 
@@ -28,10 +31,21 @@ namespace SimpleRemote.Container
         private Putty.KeyDownEvent _event_keydown;
         private Putty.MouseMoveEvent _event_mousemove;
 
+        /// <summary>尺寸变化停止后补一次贴合，避免拖动过程中的中间尺寸被固化</summary>
+        private DispatcherTimer _resizeTimer;
+
         public RemoteControl_telnet(ContentControl contentControl)
             : base(contentControl)
         {
             InitializeComponent();
+
+            _resizeTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _resizeTimer.Tick += (sender, e) =>
+            {
+                _resizeTimer.Stop();
+                SyncTerminalSize();
+            };
+
             try
             {
                 _putty = new Putty();
@@ -70,9 +84,15 @@ namespace SimpleRemote.Container
             string port = values.Length == 2 ? $"-P {values[1]}" : "-P 23";
 
             IntPtr parentHwnd = FormsControl.Handle;
-            Window windows = Window.GetWindow(this);
-            int width = (int)windows.Width - 4;
-            int height = (int)windows.Height - 34;
+            //Putty 窗口按像素贴合宿主控件；控件尚未完成布局时退回窗口尺寸，连接成功后再校正一次
+            int width = FormsControl.ClientSize.Width;
+            int height = FormsControl.ClientSize.Height;
+            if (width <= 0 || height <= 0)
+            {
+                Window windows = Window.GetWindow(this);
+                width = (int)windows.Width - 4;
+                height = (int)windows.Height - 34;
+            }
 
             Thread thread = new Thread(() =>
              {
@@ -116,6 +136,12 @@ namespace SimpleRemote.Container
 
         public override void Release()
         {
+            //先把右键菜单从窗口过程上摘下来，再销毁 PuTTY 窗口
+            try
+            {
+            }
+            catch { }
+
             _putty?.Exit();
         }
 
@@ -129,6 +155,10 @@ namespace SimpleRemote.Container
                 OnConnected.Invoke();
             });
             _putty.Show();
+            //Show() 之后窗口才真正挂到宿主控件上，此时再贴合一次尺寸
+            Dispatcher.BeginInvoke(new Action(SyncTerminalSize));
+
+            //给终端装右键菜单（复制 / 添加到复制列表 / 粘贴 / 从复制列表粘贴 / 常用命令）
         }
 
         /// <summary>
@@ -155,10 +185,31 @@ namespace SimpleRemote.Container
             });
         }
 
+        /// <summary>
+        /// 让 PuTTY 终端窗口严格贴合宿主控件的像素尺寸，促使其重新计算行列数。
+        /// </summary>
+        private void SyncTerminalSize()
+        {
+            Putty putty = _putty;
+            if (putty == null) return;
+
+            int width = FormsControl.ClientSize.Width;
+            int height = FormsControl.ClientSize.Height;
+            if (width <= 0 || height <= 0) return;
+
+            putty.Move.Invoke(0, 0, width, height);
+        }
+
         private void FormsControl_SizeChanged(object sender, EventArgs e)
         {
-            if (FormsControl.Width > 0 && FormsControl.Height > 0)
-                _putty?.Move.Invoke(0, 0, FormsControl.Width, FormsControl.Height);
+            if (FormsControl.ClientSize.Width <= 0 || FormsControl.ClientSize.Height <= 0) return;
+            SyncTerminalSize();
+            //拖动窗口时布局会连续给出中间尺寸，停止拖动后再补一次，保证最终尺寸生效
+            if (_resizeTimer != null)
+            {
+                _resizeTimer.Stop();
+                _resizeTimer.Start();
+            }
         }
     }
 }

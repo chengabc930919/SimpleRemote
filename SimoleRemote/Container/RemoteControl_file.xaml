@@ -1,0 +1,354 @@
+﻿<modes:BaseRemoteControl
+             xmlns:modes="clr-namespace:SimpleRemote.Modes"
+             x:Class="SimpleRemote.Container.RemoteControl_file"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:local="clr-namespace:SimpleRemote.Container"
+             mc:Ignorable="d" d:DesignHeight="660" d:DesignWidth="1060">
+    <Grid x:Name="Grid_Main" Margin="6">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="6" />
+            <RowDefinition Height="180" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!--  上下双栏：本地 / 远程  -->
+        <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+
+            <!--  本地  -->
+            <Grid Grid.Column="0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                    <TextBlock
+                        DockPanel.Dock="Left"
+                        Margin="0,0,6,0"
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Text="本地：" />
+                    <Button
+                        x:Name="Button_LocalUp"
+                        DockPanel.Dock="Right"
+                        Width="34"
+                        Height="24"
+                        Click="Button_LocalUp_Click"
+                        Content="↑"
+                        FontSize="12"
+                        ToolTip="上级目录" />
+                    <Button
+                        x:Name="Button_Clear"
+                        DockPanel.Dock="Right"
+                        Height="24"
+                        Margin="0,0,4,0"
+                        Padding="6,0"
+                        Click="Button_Clear_Click"
+                        Content="清空记录"
+                        FontSize="12"
+                        ToolTip="从传输队列里移除已结束（成功/失败/已取消）的记录" />
+                    <Button
+                        x:Name="Button_LocalOpen"
+                        DockPanel.Dock="Right"
+                        Height="24"
+                        Margin="0,0,4,0"
+                        Padding="6,0"
+                        Click="Button_LocalOpen_Click"
+                        Content="打开目录"
+                        FontSize="12"
+                        ToolTip="在 Windows 资源管理器中打开当前本地目录" />
+                    <Button
+                        x:Name="Button_LocalDefault"
+                        DockPanel.Dock="Right"
+                        Height="24"
+                        Margin="0,0,4,0"
+                        Padding="6,0"
+                        Click="Button_LocalDefault_Click"
+                        Content="默认目录"
+                        FontSize="12"
+                        ToolTip="回到配置的本地默认目录（未配置则为桌面）" />
+                    <Button
+                        x:Name="Button_LocalRefresh"
+                        DockPanel.Dock="Right"
+                        Width="46"
+                        Height="24"
+                        Margin="0,0,4,0"
+                        Click="Button_LocalRefresh_Click"
+                        Content="刷新"
+                        FontSize="12" />
+                    <Button
+                        x:Name="Button_LocalBrowse"
+                        DockPanel.Dock="Right"
+                        Height="24"
+                        Margin="0,0,4,0"
+                        Padding="6,0"
+                        Click="Button_LocalBrowse_Click"
+                        Content="浏览"
+                        FontSize="12"
+                        ToolTip="打开文件夹对话框选择本地目录" />
+                    <ComboBox
+                        x:Name="Combo_LocalPath"
+                        Height="24"
+                        VerticalContentAlignment="Center"
+                        FontSize="12"
+                        IsEditable="True"
+                        KeyDown="Text_LocalPath_KeyDown"
+                        SelectionChanged="Combo_LocalPath_SelectionChanged"
+                        ToolTip="可以直接输入路径，也可以从下拉框选常用本地目录（在服务器设置里配置）" />
+                </DockPanel>
+                <ListView
+                    x:Name="List_Local"
+                    Grid.Row="1"
+                    FontSize="12"
+                    KeyDown="List_Files_KeyDown"
+                    MouseDoubleClick="List_Local_MouseDoubleClick"
+                    PreviewMouseRightButtonDown="List_PreviewMouseRightButtonDown"
+                    SelectionMode="Extended">
+                    <ListView.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Click="Button_LocalRefresh_Click" Header="刷新" />
+                            <Separator />
+                            <MenuItem Click="LocalNewFolder_Click" Header="新建目录" />
+                            <Separator />
+                            <MenuItem Click="LocalUpload_Click" Header="上传" />
+                            <MenuItem Click="LocalAddToQueue_Click" Header="添加到队列" />
+                            <Separator />
+                            <MenuItem
+                                x:Name="MenuItem_LocalRename"
+                                Click="LocalRename_Click"
+                                Header="重命名" />
+                            <MenuItem
+                                x:Name="MenuItem_LocalDelete"
+                                Click="LocalDelete_Click"
+                                Header="删除" />
+                        </ContextMenu>
+                    </ListView.ContextMenu>
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Width="200" Header="名称" DisplayMemberBinding="{Binding Name}" />
+                            <GridViewColumn Width="80" Header="大小" DisplayMemberBinding="{Binding SizeText}" />
+                            <GridViewColumn Width="50" Header="类型" DisplayMemberBinding="{Binding TypeText}" />
+                            <GridViewColumn Width="90" Header="权限" DisplayMemberBinding="{Binding PermissionText}" />
+                            <GridViewColumn Width="110" Header="所有者" DisplayMemberBinding="{Binding OwnerText}" />
+                            <GridViewColumn Width="130" Header="修改时间" DisplayMemberBinding="{Binding ModifiedText}" />
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </Grid>
+
+            <GridSplitter
+                Grid.Column="1"
+                Width="5"
+                HorizontalAlignment="Stretch"
+                Background="{x:Null}"
+                BorderBrush="#FFDDDDD8"
+                BorderThickness="0,0,1,0" />
+
+            <!--  远程  -->
+            <Grid Grid.Column="2">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <DockPanel Grid.Row="0" Margin="0,0,0,4">
+                    <TextBlock
+                        DockPanel.Dock="Left"
+                        Margin="0,0,6,0"
+                        VerticalAlignment="Center"
+                        FontSize="12"
+                        Text="远程：" />
+                    <Button
+                        x:Name="Button_RemoteUp"
+                        DockPanel.Dock="Right"
+                        Width="34"
+                        Height="24"
+                        Click="Button_RemoteUp_Click"
+                        Content="↑"
+                        FontSize="12"
+                        ToolTip="上级目录" />
+                    <Button
+                        x:Name="Button_RemoteDefault"
+                        DockPanel.Dock="Right"
+                        Height="24"
+                        Margin="0,0,4,0"
+                        Padding="6,0"
+                        Click="Button_RemoteDefault_Click"
+                        Content="默认目录"
+                        FontSize="12"
+                        ToolTip="回到配置的远程默认目录（未配置则为家目录）" />
+                    <Button
+                        x:Name="Button_RemoteRefresh"
+                        DockPanel.Dock="Right"
+                        Width="46"
+                        Height="24"
+                        Margin="0,0,4,0"
+                        Click="Button_RemoteRefresh_Click"
+                        Content="刷新"
+                        FontSize="12" />
+                    <ComboBox
+                        x:Name="Combo_RemotePath"
+                        Height="24"
+                        VerticalContentAlignment="Center"
+                        FontSize="12"
+                        IsEditable="True"
+                        KeyDown="Text_RemotePath_KeyDown"
+                        SelectionChanged="Combo_RemotePath_SelectionChanged"
+                        ToolTip="可以直接输入路径，也可以从下拉框选常用目录（在服务器设置里配置）" />
+                </DockPanel>
+                <ListView
+                    x:Name="List_Remote"
+                    Grid.Row="1"
+                    FontSize="12"
+                    KeyDown="List_Files_KeyDown"
+                    MouseDoubleClick="List_Remote_MouseDoubleClick"
+                    PreviewMouseRightButtonDown="List_PreviewMouseRightButtonDown"
+                    SelectionMode="Extended">
+                    <ListView.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Click="Button_RemoteRefresh_Click" Header="刷新" />
+                            <Separator />
+                            <MenuItem Click="RemoteNewFolder_Click" Header="新建目录" />
+                            <MenuItem Click="RemoteNewFile_Click" Header="新建文件" />
+                            <Separator />
+                            <MenuItem Click="RemoteDownload_Click" Header="下载" />
+                            <MenuItem Click="RemoteAddToQueue_Click" Header="添加到队列" />
+                            <Separator />
+                            <MenuItem
+                                x:Name="MenuItem_RemoteEdit"
+                                Click="RemoteEdit_Click"
+                                Header="编辑" />
+                            <MenuItem
+                                x:Name="MenuItem_RemoteRename"
+                                Click="RemoteRename_Click"
+                                Header="重命名" />
+                            <MenuItem
+                                x:Name="MenuItem_RemoteChmod"
+                                Click="RemoteChmod_Click"
+                                Header="修改文件权限/属主" />
+                            <MenuItem
+                                x:Name="MenuItem_RemoteCopyPath"
+                                Click="RemoteCopyPath_Click"
+                                Header="复制完整路径" />
+                            <MenuItem
+                                x:Name="MenuItem_RemoteDelete"
+                                Click="RemoteDelete_Click"
+                                Header="删除" />
+                        </ContextMenu>
+                    </ListView.ContextMenu>
+                    <ListView.View>
+                        <GridView>
+                            <GridViewColumn Width="200" Header="名称" DisplayMemberBinding="{Binding Name}" />
+                            <GridViewColumn Width="80" Header="大小" DisplayMemberBinding="{Binding SizeText}" />
+                            <GridViewColumn Width="50" Header="类型" DisplayMemberBinding="{Binding TypeText}" />
+                            <GridViewColumn Width="90" Header="权限" DisplayMemberBinding="{Binding PermissionText}" />
+                            <GridViewColumn Width="110" Header="所有者" DisplayMemberBinding="{Binding OwnerText}" />
+                            <GridViewColumn Width="130" Header="修改时间" DisplayMemberBinding="{Binding ModifiedText}" />
+                        </GridView>
+                    </ListView.View>
+                </ListView>
+            </Grid>
+        </Grid>
+
+        <GridSplitter
+            Grid.Row="1"
+            Height="6"
+            HorizontalAlignment="Stretch"
+            VerticalAlignment="Center"
+            Background="{x:Null}"
+            BorderBrush="#FFDDDDD8"
+            BorderThickness="0,0,0,1" />
+
+        <!--  下半部分：左边传输队列，右边日志  -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.7*" />
+                <ColumnDefinition Width="5" />
+                <ColumnDefinition Width="1*" />
+            </Grid.ColumnDefinitions>
+
+            <ListView
+                x:Name="List_Queue"
+                Grid.Column="0"
+                FontSize="12"
+                PreviewMouseRightButtonDown="List_PreviewMouseRightButtonDown"
+                SelectionMode="Extended">
+                <ListView.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem
+                            x:Name="MenuItem_QueueCancel"
+                            Click="QueueCancel_Click"
+                            Header="取消排队" />
+                        <Separator />
+                        <MenuItem Click="Button_Clear_Click" Header="清空记录" />
+                    </ContextMenu>
+                </ListView.ContextMenu>
+                <ListView.View>
+                    <GridView>
+                        <GridViewColumn Width="220" Header="文件" DisplayMemberBinding="{Binding Name}" />
+                        <GridViewColumn Width="50" Header="方向" DisplayMemberBinding="{Binding Direction}" />
+                        <GridViewColumn Width="80" Header="大小" DisplayMemberBinding="{Binding SizeText}" />
+                        <GridViewColumn Width="110" Header="进度">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <ProgressBar
+                                        Width="96"
+                                        Height="8"
+                                        VerticalAlignment="Center"
+                                        Maximum="100"
+                                        Value="{Binding Progress, Mode=OneWay}" />
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                        <GridViewColumn Width="60" Header="状态" DisplayMemberBinding="{Binding Status}" />
+                        <GridViewColumn Width="200" Header="说明" DisplayMemberBinding="{Binding Message}" />
+                    </GridView>
+                </ListView.View>
+            </ListView>
+
+            <GridSplitter
+                Grid.Column="1"
+                Width="5"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Stretch"
+                Background="{x:Null}"
+                BorderBrush="#FFDDDDD8"
+                BorderThickness="0,0,1,0" />
+
+            <TextBox
+                x:Name="Text_Log"
+                Grid.Column="2"
+                Padding="4,2"
+                Background="#FFF7F7F7"
+                BorderBrush="#FFDDDDD8"
+                FontFamily="Consolas"
+                FontSize="11"
+                HorizontalScrollBarVisibility="Auto"
+                IsReadOnly="True"
+                TextWrapping="NoWrap"
+                VerticalContentAlignment="Top"
+                VerticalScrollBarVisibility="Auto">
+                <TextBox.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem Click="ClearLog_Click" Header="清空日志" />
+                    </ContextMenu>
+                </TextBox.ContextMenu>
+            </TextBox>
+        </Grid>
+
+        <TextBlock
+            x:Name="Text_Status"
+            Grid.Row="3"
+            Margin="2,4,0,0"
+            FontSize="12"
+            Foreground="#FF666666"
+            Text="正在连接服务器..." />
+    </Grid>
+</modes:BaseRemoteControl>

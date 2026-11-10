@@ -47,21 +47,36 @@ namespace SimpleRemote.Container
 
         public void Open(DbItemRemoteLink linkSettings, DbItemSetting itemSetting, bool jump)
         {
-            _tabItem = MainWindow.AddTabItem(linkSettings.Name, this, jump);
+            Open(linkSettings, itemSetting, jump, RemoteOpenKind.Terminal);
+        }
+
+        /// <summary>按用途打开：终端 或 文件上传下载</summary>
+        public void Open(DbItemRemoteLink linkSettings, DbItemSetting itemSetting, bool jump, RemoteOpenKind kind)
+        {
+            bool isFile = kind == RemoteOpenKind.FileTransfer;
+            _tabItem = MainWindow.AddTabItem(isFile ? $"{linkSettings.Name} - 文件" : linkSettings.Name, this, jump);
             if (linkSettings.Password == null) linkSettings.Password = "";
             _tabItem.Closed = _tabItem_Closed;
 
+            //回填服务器信息：标签右键菜单的「打开文件管理」需要用它重新建连接
+            _tabItem.LinkSettings = linkSettings;
+            _tabItem.ItemSetting = itemSetting;
+            _tabItem.IsFileTransfer = isFile;
             try
             {
-                if (linkSettings.Type == (int)RemoteType.rdp)
+                if (isFile)
+                {
+                    _remoteControl = new RemoteControl_file(this);
+                }
+                else if (linkSettings.Type == (int)RemoteType.rdp)
                 {
                     _remoteControl = new RemoteControl_rdp(this);
                 }
-                if (linkSettings.Type == (int)RemoteType.ssh)
+                else if (linkSettings.Type == (int)RemoteType.ssh)
                 {
                     _remoteControl = new RemoteControl_ssh(this);
                 }
-                if (linkSettings.Type == (int)RemoteType.telnet)
+                else if (linkSettings.Type == (int)RemoteType.telnet)
                 {
                     _remoteControl = new RemoteControl_telnet(this);
                 }
@@ -80,10 +95,12 @@ namespace SimpleRemote.Container
                 _remoteControl.FullScreen = FullScreen;
                 _remoteControl.MouseMoveProc = MouseMoveProc;
 
-                _remoteControl.Connect(linkSettings, itemSetting.GetLastSetting());
-                _startFullScreen = itemSetting.GetIsFullscreen();
-                _fullScreenWindow.ConnectionTitle = linkSettings.Name;
-               
+                _remoteControl.Connect(linkSettings, isFile ? null : itemSetting.GetLastSetting());
+                if (!isFile)
+                {
+                    _startFullScreen = itemSetting.GetIsFullscreen();
+                    _fullScreenWindow.ConnectionTitle = linkSettings.Name;
+                }
             }
             catch (Exception e)
             {
@@ -104,6 +121,8 @@ namespace SimpleRemote.Container
         public bool FullScreen(bool state)
         {
             if (!_isConntec) return false;
+            //文件上传下载页面不需要全屏
+            if (_remoteControl != null && !_remoteControl.SupportFullScreen) return false;
             if (_fullScreen == state) return true;
 
             _fullScreen = state;

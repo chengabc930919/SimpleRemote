@@ -70,6 +70,10 @@ namespace SimpleRemote.Modes
         /// </summary>
         public ContentControl ParentControl;
         /// <summary>
+        /// 是否支持全屏（文件上传下载页面不需要全屏）
+        /// </summary>
+        public bool SupportFullScreen = true;
+        /// <summary>
         /// 远程连接成功回调函数
         /// </summary>
         public EventConnected OnConnected;

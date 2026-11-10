@@ -1,8 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 
 namespace SimpleRemote.Modes
 {
@@ -10,7 +6,10 @@ namespace SimpleRemote.Modes
     {
         void Remove();
         void Jump();
-        void Open(DbItemRemoteLink linkSettings, DbItemSetting itemSetting, bool jump);
+
+        /// <summary>按用途打开页面（终端 / 文件上传下载）</summary>
+        void Open(DbItemRemoteLink linkSettings, DbItemSetting itemSetting, bool jump, RemoteOpenKind kind);
+
         event EventHandler OnRemove;
         bool FullScreen(bool state);
     }

@@ -16,11 +16,177 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="20" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="12" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="10" />
         </Grid.RowDefinitions>
         <local:SettingPutty
             x:Name="PART_Putty"
             Grid.Row="1"
             Grid.Column="1"
             Grid.ColumnSpan="2" />
+
+        <!--  文件上传下载的默认目录  -->
+        <TextBlock
+            Grid.Row="5"
+            Grid.Column="1"
+            Grid.ColumnSpan="2"
+            Margin="0,0,0,4"
+            FontSize="12"
+            Foreground="#FF888888"
+            Text="文件上传下载默认目录（留空：本地为桌面，远程为登录用户的家目录）" />
+
+        <Grid Grid.Row="6" Grid.Column="1" Grid.ColumnSpan="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="70" />
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                FontSize="12"
+                Text="本地" />
+            <TextBox
+                x:Name="Text_LocalDir"
+                Grid.Column="1"
+                Height="24"
+                VerticalContentAlignment="Center"
+                FontSize="12"
+                LostFocus="Text_Dir_LostFocus"
+                ToolTip="例如 C:\Users\me\Desktop" />
+            <Button
+                x:Name="Button_PickLocalDir"
+                Grid.Column="2"
+                Width="46"
+                Height="24"
+                Margin="4,0,0,0"
+                Click="Button_PickLocalDir_Click"
+                Content="浏览"
+                FontSize="12" />
+        </Grid>
+
+        <Grid Grid.Row="7" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,4,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="70" />
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                Grid.Column="0"
+                VerticalAlignment="Center"
+                FontSize="12"
+                Text="远程" />
+            <TextBox
+                x:Name="Text_RemoteDir"
+                Grid.Column="1"
+                Height="24"
+                VerticalContentAlignment="Center"
+                FontSize="12"
+                LostFocus="Text_Dir_LostFocus"
+                ToolTip="例如 /data/logs；留空表示家目录" />
+            <Button
+                x:Name="Button_PickRemoteDir"
+                Grid.Column="2"
+                Width="46"
+                Height="24"
+                Margin="4,0,0,0"
+                Click="Button_PickRemoteDir_Click"
+                Content="清空"
+                FontSize="12"
+                ToolTip="远程目录无法离线浏览，清空后使用家目录" />
+        </Grid>
+
+        <!--  常用远程目录  -->
+        <TextBlock
+            Grid.Row="8"
+            Grid.Column="1"
+            Grid.ColumnSpan="2"
+            Margin="0,10,0,4"
+            FontSize="12"
+            Foreground="#FF888888"
+            Text="常用远程目录（文件页远程路径下拉框的候选；列表为空时只有登录用户的家目录）" />
+
+        <Grid Grid.Row="9" Grid.Column="1" Grid.ColumnSpan="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="70" />
+                <ColumnDefinition />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock
+                Grid.Column="0"
+                VerticalAlignment="Top"
+                Margin="0,4,0,0"
+                FontSize="12"
+                Text="目录" />
+            <ListBox
+                x:Name="List_RemoteDirs"
+                Grid.Column="1"
+                Height="86"
+                FontSize="12" />
+            <StackPanel Grid.Column="2" Margin="4,0,0,0">
+                <Button
+                    x:Name="Button_AddRemoteDir"
+                    Width="46"
+                    Height="24"
+                    Click="Button_AddRemoteDir_Click"
+                    Content="添加"
+                    FontSize="12" />
+                <Button
+                    x:Name="Button_RemoveRemoteDir"
+                    Width="46"
+                    Height="24"
+                    Margin="0,4,0,0"
+                    Click="Button_RemoveRemoteDir_Click"
+                    Content="删除"
+                    FontSize="12" />
+            </StackPanel>
+        </Grid>
+
+        <!--  代理服务器  -->
+        <Grid Grid.Row="10" Grid.Column="1" Grid.ColumnSpan="2" Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="70" />
+                <ColumnDefinition />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <CheckBox
+                x:Name="Check_UseProxy"
+                Grid.Row="0"
+                Grid.Column="1"
+                Click="Check_UseProxy_Click"
+                Content="通过代理服务器（SSH 跳板机）连接"
+                FontSize="12" />
+
+            <ComboBox
+                x:Name="ComboBox_Proxy"
+                Grid.Row="1"
+                Grid.Column="1"
+                Height="24"
+                Margin="0,6,0,0"
+                FontSize="12"
+                IsEnabled="False"
+                SelectionChanged="ComboBox_Proxy_SelectionChanged" />
+
+            <TextBlock
+                x:Name="Text_ProxyHint"
+                Grid.Row="2"
+                Grid.Column="1"
+                Margin="0,4,0,0"
+                FontSize="12"
+                Foreground="#FF888888"
+                TextWrapping="Wrap"
+                Text="「跟随全局默认」表示跟着「设置 → 全局代理服务器」里当前默认的那台走；改了默认，这里自动跟着变。" />
+        </Grid>
     </Grid>
 </local:SettingControl>
