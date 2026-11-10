@@ -15,7 +15,7 @@
 | 仓库根目录 | `D:\codex\simpleremote\SimpleRemote` |
 | 解决方案 | `MetroApp.sln`（3 个项目：MahApps.Metro / AutoUpdate / SimoleRemote） |
 | 版本 | `1.2.0.0` |
-| 交付形态 | **绿色单文件**（Costura 织入，当前 exe ≈ 3.44 MB / 3,446,272 B），零外部依赖 |
+| 交付形态 | **绿色单文件**（Costura 织入，当前 exe ≈ 3.44 MB / 3,450,368 B），零外部依赖 |
 
 > **最容易改错的地方：磁盘目录名是 `SimoleRemote`（少了个 `p`），而命名空间/程序集名全是 `SimpleRemote`。**
 > 这是既定事实。改目录名或项目名会同时破坏 `packages\` 相对路径、`Lib\` 嵌入资源路径、
@@ -317,6 +317,64 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
   表现为"关掉再连同一服务器提示端口占用"。
 - 主页 `TabItem_Home` 是普通 `TabItem`（不是 `RemoteTabItem`），按类型筛选天然不会被关；
   「关闭全部」后显式 `SelectedItem = TabItem_Home`。
+### 7.6.3 主机密钥（SshHostKeys）：两个必须守住的点
+
+- **`VerifyHostKey_Event` 返回 1（缓冲区不足）时必须把所需长度写回 `readlen`**。
+  不写的话调用方不知道要多大，会用同样大小的缓冲区反复调用，最终当成"没有记录"
+  → **每次连接都弹指纹确认框、而指纹每次都一样**（本 bug 已修，不要再改回去）。
+- **同一条连接可能被 PuTTY 写成 `host` 或 `host:port` 两种形式**，所以：
+  写入时把所有候选写法各存一份（`HostKeyCandidates`），读取时按顺序试、命中即用。
+  只按"存进来那个 key"去查，一旦两次写法不同就永远查不到 → 同样表现为每次弹框。
+- **PuTTY 传进来的 key 格式是 `算法@端口:主机`（端口在冒号前面）**，例如
+  `ssh-ed25519@52798:127.0.0.1`。**端口是转发器的临时端口，每连一次就变**。
+  因此必须用 `NormalizeHostKey()` 解析后归一成 `算法@真实端口:真实主机`，
+  绝不能拿 `"127.0.0.1:端口"` 去做字符串替换（格式根本对不上），
+  也不能只把主机名换掉而把临时端口留在 id 里（那样每次都是新记录）。
+  回归测试：`dist\tools\HostKeyNameTest.exe <exe>`（三个不同端口必须归一成同一个 id）。
+- 诊断日志：`%TEMP%\SimpleRemote\hostkey.log`，每行记录 动作/`key`/长度/SHA256 前 16 位，
+  **不含任何口令**。判读：只有"已保存"没有"命中" → 写入没落库；一直"查不到"且无"已保存" → PuTTY 没触发保存回调。
+
+### 7.6.4 转发器断开诊断（proxy.log）
+
+- `TcpKeepAliveProxy.Pump` 在断开时记录：**方向 / 原因（FIN 还是 RST）/ 该方向断开前空闲多少秒**。
+- 路径 `%TEMP%\SimpleRemote\proxy.log`，>300KB 自动重置。示例：
+  ```
+  2026-11-10 13:51:46.714  #1    连接建立  本机端口=14905 → 10.0.0.5:22（TCP 保活 15 秒）
+  2026-11-10 13:51:47.332  #2    连接断开  方向=上行(客户端->服务器)  原因=对端正常关闭（读到 0 字节 / FIN）  断开前该方向空闲 0 秒
+  2026-11-10 13:51:47.356  #3    连接断开  方向=下行(服务器->客户端)  原因=异常中断：Interrupted  断开前该方向空闲 0 秒
+  ```
+- 判读表（排查"过一段时间掉线"时先看这个，别再靠抓包猜）：
+
+  | 日志表现 | 结论 |
+  |---|---|
+  | 空闲秒数稳定在 60/180/300/600 + FIN | 某处按**空闲时间**主动结束（服务端策略、云平台回收、shell TMOUT） |
+  | RST（ConnectionReset） | 中间设备或对端**强拆**，不是正常关闭 |
+  | 空闲 0~1 秒就 FIN | **与空闲无关**：会话被主动结束（shell 退出、进程被 kill、容器重启） |
+  | TimedOut（重传超时） | 链路已断（网络不通/丢包） |
+
+- 每行带**毫秒时间戳 + 全局序号 `#N`**，用来判断两条"断开"记录的**先后**；
+  另有两条事件：`转发器释放（页面关闭或主动清理…）`、`PuTTY 已退出（终端会话结束）`。
+  **判读顺序**：`#号小` 的那条才是**先关闭**的一侧。上行 FIN 且序号小 = 本机 PuTTY 先挂断；
+  下行 FIN 且序号小 = 服务端先关。Interrupted 一般是"另一侧关闭后连带的清理"，不是故障。
+- 自检工具：`dist\tools\ProxyLogTest.exe <exe>` —— 建一条连接再断开，验证日志能正常产出。
+### 7.6.5 掉线排查结论：TMOUT 是客户端的死角
+
+> 真实案例收口：Server A 每 ~30 分钟掉一次，PuTTY 报「远程主机关闭连接」，
+> 直连、经跳板机、改 `ClientAliveInterval`（60 / 0）都一样。
+> 最终确认：**服务器 shell 设了 `TMOUT=1800`**（30 分钟），与网络、sshd、我们的保活全部无关。
+
+- **`TMOUT` 只统计"键盘输入"，不统计屏幕输出**。
+  一边看训练日志一边不敲键 → 屏幕上很"热闹"，shell 依然判你空闲 30 分钟并 `exit`。
+  这解释了"我明明在用却掉线"和"TCP 层一直有数据（日志里两个方向空闲 0 秒）"。
+- **客户端无法规避**：要绕过就得定期伪造按键，属于乱注入输入（会误执行命令），明令禁止（§14 第 16 条）。
+  只能在**服务端**关掉或放宽。
+- 定位方法（一条命令）：会话里 `echo "TMOUT=[$TMOUT]"`，非空基本就定案；
+  再 `grep -rn 'TMOUT' /etc/profile /etc/profile.d/ /etc/bash.bashrc ~/.bashrc ~/.profile` 找设置点。
+- 修改：把设置它的那行删掉，或在更晚加载的 `/etc/profile.d/zz-no-timeout.sh` 里 `unset TMOUT`
+  （若被 `readonly` 声明，`unset` 会失败，必须直接改源文件）。
+- **区分"空闲类掉线"与"被强拆"的判据**（`proxy.log`，见 §7.6.4）：
+  两个方向**空闲 0 秒 + FIN** = 会话被应用层主动结束（TMOUT、进程退出、平台回收）；
+  **RST / TimedOut** = 网络或对端强拆。**空闲时长很大**才是"按空闲时间判决"。
 ### 7.7 文件传输页（SFTP）
 
 - 布局：`Grid_Main` 4 行 = 双栏(*) / 分隔(6) / 下半区(180) / 状态(Auto)；
@@ -369,6 +427,7 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
 | `ForwardedPortLocal` = `ssh -L`，是 direct-tcpip | 见 §7.3 保活覆盖面 |
 | 独立 XAML 测试进程拿不到 App 级资源 | `StaticResource MetroFlatButton` 之类的页面放进去会报假失败，交给启动冒烟测试 |
 | 项目自带的 `MessageDialog` **不能**当确认框 | 它把 `parent.Content` 换成自己且不阻塞，没有返回值 |
+| **shell 的 `TMOUT=1800` 会让 SSH 每 30 分钟断一次** | 实测：`echo $TMOUT` = 1800；`proxy.log` 显示断开前两个方向空闲 0 秒 + FIN（链路从未空闲）；改 `ClientAliveInterval` 无效 |
 
 ---
 
@@ -397,6 +456,9 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
 | `ProxyTest.exe <exe>` | 反射加载真实产物，端到端测 `TcpKeepAliveProxy` | 4/19/4000 字节往返 OK，`KeepAliveApplied = True` |
 | `MenuTest.exe <exe>` | 导出终端命令库 + 关于页内容结构 | 无空文本/换行，条数符合预期 |
 | `KeepAliveTest.exe <host> <port> [reg\|ioctl]` | 直连目标测 TCP 保活是否真的发探测包 | 服务器上能看到探测 |
+| `HostKeyNameTest.exe <exe>` | 验证主机密钥 id 归一化（临时端口不能进 id） | 三个不同端口归一成同一个 id、直连与非标准格式原样返回 |
+| `ProxyLogTest.exe <exe>` | 验证转发器断开诊断日志能正常产出 | `proxy.log` 出现"连接建立"与"连接断开"两行 |
+| `AboutTest.exe <exe>` | 验证关于页逐条复制按钮 | 行内按钮 168 个、`ToolTip` 等于该条命令 |
 
 标准验证流程：**构建 → XamlTest → ProxyTest → MenuTest → 启动冒烟（10 秒存活 + 内存 + 无异常）→ 打包 zip**。
 冒烟测试**不得清理** `C:\ProgramData\SimpleRemote\`。
@@ -407,7 +469,8 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
 
 1. 所有 SFTP 端到端行为（权限/所有者显示、断线重连、目录结构、编辑自动上传）——本机无 SSH 服务器。
 2. **SSH 跳板机（代理）端到端**：`ForwardedPortLocal` 握手与数据转发只能真机验。
-3. 经 F5 的 SSH 是否还掉线（需空闲 10 分钟以上观察，并看日志有无"检测到连接已断开"）。
+3. ~~经 F5 的 SSH 是否还掉线~~ → **已定位**：服务器 shell 的 `TMOUT=1800`（30 分钟），与客户端保活无关（见 §7.6.5）。
+   用户改完服务端后仍需实测 40 分钟以上确认。
 
 排查手法：文件页与代理的日志都在文件页底部日志框里。
 
@@ -430,7 +493,7 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
 | 引用程序集 | Microsoft.NETFramework.ReferenceAssemblies.net45 | **1.0.3** |
 | 织入 | Costura.Fody / Fody（主程序） | **3.3.3 / 4.2.1** |
 | 织入 | Costura.Fody / Fody（AutoUpdate） | **3.3.2 / 4.0.2**（与主程序不同！） |
-| 输出 | 单文件 exe | 当前 **3,446,272 B**（≈3.44 MB） |
+| 输出 | 单文件 exe | 当前 **3,450,368 B**（≈3.44 MB） |
 
 ### 12.2 前端 / UI
 
@@ -627,3 +690,25 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
 7. **文档三件套**：`CLAUDE.md` / `progress.txt` / `lessons.md` 追加本轮内容，
    并校验 **UTF-8 BOM = True、U+FFFD = 0**；`CLAUDE.md` 体积 < 65536 B。
 8. **变更自检**：本轮删了哪些文件/方法、加了哪些，逐条列给用户；删除类改动要给出 grep 证据。
+
+---
+
+## 19. 仓库、提交与敏感信息
+
+| 项 | 值 |
+|---|---|
+| 远程仓库 | `https://github.com/chengabc930919/SimpleRemote.git`（原为 `beckzhu/SimpleRemote`） |
+| 分支 | `master`，已 `-u` 跟踪 `origin/master` |
+| 最近提交 | `6426f1f` 新增 SFTP 文件传输页、SSH 跳板机代理与保活，标签页右键菜单 |
+| 提交规模 | 已跟踪 625 个文件；该提交新增 43 个（含三件套文档） |
+
+- `.gitignore` 在 VS 默认规则之外**本项目额外追加**：`dist/`（构建产物 + 诊断工具 + zip）、
+  `CLAUDE.md.bak`（本地备份）。`bin/` `obj/` `packages/` 由原有 `[Bb]in/`、`[Oo]bj/`、`**/packages/*` 覆盖。
+- **提交前必查两项，缺一不可**：
+  1. `git diff --cached --name-only` 中**不得**出现 `bin/`、`obj/`、`packages/`、`dist/`，也不得有 `*.exe/*.zip`
+     （`Lib/` 下的预编译依赖是**必须入库**的例外）；
+  2. 全文扫一遍敏感信息：口令、私钥、真实服务器地址与端口。
+     本轮已把 `progress.txt` 里的测试服务器地址脱敏为 `<用户提供的测试服务器>:<端口>`。
+- **诊断日志不入库**：`%TEMP%\SimpleRemote\hostkey.log`、`proxy.log` 都在临时目录且不含口令。
+- 交付物：`SimoleRemote\bin\Release\SimpleRemote.exe`（3,450,368 B）
+  + `dist\SimpleRemote-1.2.0-fix.zip`（2,772,100 B）。

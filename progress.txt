@@ -1197,4 +1197,244 @@ P2 已知遗留（未实现，用户未要求）
 【待用户验证】
   P0 每条快捷键/命令右边有一个灰色小「复制」，点一下变「已复制」
   P0 Ctrl+V 只有一个命令（不是整页），例如 "tar -czf 压缩包名.tar.gz 目录路径"
-  P0 功能说明那几行（如"批量多选删除…"）没有复制按钮，属预期
+  P0 功能说明那几行（如"批量多选删除…"）没有复制按钮，属预期================================================================================
+三十七、修主机密钥每次弹框 + 转发器断开诊断
+================================================================================
+【一、主机密钥每次都问（指纹还都一样）】
+  根因一：VerifyHostKey_Event 返回 1（缓冲区不足）时没把所需长度写回 readlen，
+          调用方不知道要多大，拿同样缓冲区反复调用 → 最终当成"没有记录" → 弹框。
+  根因二：PuTTY 对同一条连接可能用 "host" 或 "host:port" 两种写法，
+          原来只按存进来那个 key 查，写法一变就查不到。
+  修法：
+    · 返回 1 前补 readlen = value.Length
+    · 新增 HostKeyCandidates()：保存时把候选写法各存一份（还原真实服务器 / 去端口 / 补 :22），
+      读取时按序尝试，命中即用
+    · 新增 hostkey.log 诊断（动作/key/长度/SHA256 前16位，不含口令）
+  验证：构建 exit 0；XamlTest 4 项 OK；冒烟 10s / 159 MB
+
+【二、转发器断开诊断（为排查"过一段时间掉线"）】
+  TcpKeepAliveProxy.Pump 现在记录：方向 / 原因(FIN 还是 RST) / 该方向断开前空闲秒数。
+  Handle 记录连接建立与连接失败原因。日志 %TEMP%\SimpleRemote\proxy.log。
+  实测（ProxyLogTest）：
+    连接建立  本机端口=14203 → 127.0.0.1:14202（TCP 保活 15 秒）
+    连接断开  方向=上行(客户端->服务器)  原因=对端正常关闭（读到 0 字节 / FIN）  空闲 0 秒
+    连接断开  方向=下行(服务器->客户端)  原因=异常中断：Interrupted 空闲 0 秒
+  ⇒ 日志格式与落盘都正确。
+
+【三、排查结论（Server A 掉线）】
+  已排除：
+    · 跳板机（直连也掉）
+    · 服务端 sshd 的 ClientAlive —— ClientAliveInterval 60 与 0 都会掉，
+      且另一台 B 同为 60 却不掉 ⇒ 不是它
+    · 我们客户端的 TCP 保活 —— 内核层探测对 sshd 应用层计数不可见，逻辑上救不了
+  待确认（靠 proxy.log 的空闲秒数 + FIN/RST 区分）：
+    · 云平台/容器对空闲连接的回收（固定 60/300/600 秒）
+    · shell 的 TMOUT 或 systemd-logind 的 StopIdleSessionSec
+    · 服务端 OOM / 容器重启（空闲 0~1 秒就断）
+  产物 SimpleRemote.exe = 3,449,856 B（11-10 12:32:04）；zip 2,771,770 B。
+
+【待用户验证】
+  P0 连 Server A，挂着别动，等它掉 → 看 %TEMP%\SimpleRemote\proxy.log 的"空闲 N 秒"
+  P0 把 N 和上面的判读表对一下，即可定位（60/180/300/600 是定时器；0~1 是被 kill）
+  P0 顺带确认：掉线时是在打字还是闲置（打字时掉 = 与空闲无关，重点查 OOM/重启）
+  P0 主机密钥：接受一次后断开重连，应不再弹框================================================================================
+三十八、主机密钥每次都问 —— 真正根因：key 里带临时端口
+================================================================================
+【用户提供的日志（决定性证据）】
+  hostkey 查不到 ssh-ed25519@52798:127.0.0.1
+  hostkey 查不到 ssh-ed25519@52806:127.0.0.1
+  hostkey 查不到 ssh-ed25519@52823:127.0.0.1
+  "除了端口其他都一样"
+
+【根因】
+  1) PuTTY 传进来的 key 格式是 **算法@端口:主机**，端口在冒号**前面**；
+  2) 这个端口是**本机转发器的临时端口**（因为我们总挂 TcpKeepAliveProxy），每次连接都变；
+  3) 原来的 MapHostKey 是按 "127.0.0.1:端口" 拼字符串去替换 —— 格式对不上，永远不命中；
+     退化的那条 Replace("127.0.0.1", 目标主机) 只换了主机，**临时端口留在 id 里**；
+  4) 结果：存进去的 id 和下次查的 id 永远不同 → 每次都弹框，而指纹一模一样。
+
+【修法】
+  · 新增 NormalizeHostKey(key, localProxyPort, targetHost, targetPort)：
+    正则 ^(?<algo>.*)@(?<port>\d+):(?<host>.+)$ 解析后，
+    若 host 是回环（或端口正好等于本机转发器端口）→ 归一成 算法@真实端口:真实主机；
+    直连（host 非回环）→ 原样返回。
+  · HostKeyCandidates 改为基于归一后的 id 生成候选（标准形态 + 不带端口的兼容形态）。
+  · 保留上一轮的 readlen 回写修复。
+
+【验证（HostKeyNameTest，新增工具）】
+  端口 52798 → ssh-ed25519@22:10.0.0.5
+  端口 52806 → ssh-ed25519@22:10.0.0.5
+  端口 52823 → ssh-ed25519@22:10.0.0.5
+  [OK] 三个不同端口归一成同一个 id
+  [OK] 归一形态正确（真实端口+真实主机）
+  [OK] 直连 key 保持原样
+  [OK] 非标准格式原样返回
+  其余：构建 exit 0；XamlTest 4 项 OK；ProxyTest OK；MenuTest 4 区块 224 行；冒烟 10s / 159.3 MB。
+  产物 SimpleRemote.exe = 3,450,368 B（11-10 12:39:47）；zip 2,771,923 B。
+
+【副作用说明】
+  之前存进库里的 id 带着临时端口，属于无效记录（不会被归一后的查询命中），
+  不会误判为主机密钥变更；只占存储，可忽略。
+
+【待用户验证】
+  P0 连一次 → 接受指纹 → 断开 → 再连：应**不再弹框**
+  P0 %TEMP%\SimpleRemote\hostkey.log 里应变成：先"已保存"一条，之后每次都是"命中"================================================================================
+三十九、掉线问题收口：TMOUT=1800（30 分钟）
+================================================================================
+【结论】Server A 每 ~30 分钟掉一次，根因是服务器 shell 的 TMOUT=1800，与网络/sshd/客户端保活均无关。
+  证据链：
+    1) 直连、经跳板机都掉；另一台 B 不掉 → 与跳板机无关，是 A 的特性
+    2) A 的 ClientAliveInterval 改 60 和改 0 都掉；B 同为 60 却不掉 → 与 sshd 的 ClientAlive 无关
+    3) proxy.log：断开前**两个方向空闲都是 0 秒**，且上行读到 0 字节（FIN）
+       → 链路一直在搬数据，不是"空闲超时被判决"，是对端按协议主动结束
+    4) 掉线周期稳定在 ~30 分钟
+    5) 会话里 echo "TMOUT=[$TMOUT]" → **1800**（= 30 分钟）→ 完全对上
+  为什么 TCP 保活/我们 15 秒探活都无效：
+    TMOUT 是 bash 在用 read 读 stdin 时设的超时，只统计**键盘输入**，屏幕输出不算。
+    内核 TCP 保活包、SSH 层的 keepalive 请求都不属于"键盘输入"，
+    所以链路再热闹，shell 依然判你空闲 30 分钟后 exit → sshd 关会话 → PuTTY 报"远程主机关闭连接"。
+  为什么客户端不能修：
+    绕过 TMOUT 只能定期伪造按键，属于乱注入输入（可能误执行命令），项目明令禁止。
+    只能在服务端关掉或放宽。
+
+【服务端修法（给用户的命令，不代执行）】
+  # 找到设置点
+  grep -rn 'TMOUT' /etc/profile /etc/profile.d/ /etc/bash.bashrc /root/.bashrc /root/.profile 2>/dev/null
+  # 临时
+  unset TMOUT
+  # 永久（放在最后加载，覆盖前面的设置）
+  echo 'unset TMOUT' | sudo tee /etc/profile.d/zz-no-timeout.sh && sudo chmod +x /etc/profile.d/zz-no-timeout.sh
+  注意：若 TMOUT 被 readonly 声明，unset 会失败，必须改源文件那一行。
+
+【同时保留的能力】
+  我们的 15 秒 TCP 保活仍然有用（防 NAT/F5 空闲回收），只是它管不到 TMOUT 这一层。
+  两层是独立的：客户端保活解决"链路空闲被回收"，服务端 TMOUT 解决"shell 空闲退出"。
+
+【附：日志升级（本轮）】
+  proxy.log 改为毫秒时间戳 + 全局序号，并新增两条事件：
+    · 转发器释放（页面关闭或主动清理…）
+    · PuTTY 已退出（终端会话结束）
+  这样能明确判断"服务端先断"还是"PuTTY 先退"。
+  产物 SimpleRemote.exe = 3,450,368 B（11-10 13:51:46）；zip 2,772,100 B。
+
+================================================================================
+四十、收口整理：git 迁移推送 / 日志升级 / TMOUT 定案 / 当前中断点
+================================================================================
+
+【A. 本轮已完成（按时间顺序，逐条小步骤）】
+
+  A1. 关于页：每条命令右侧加「复制」按钮（定稿，详见 CLAUDE.md §16）
+      · 删除"右上角复制全部"按钮，恢复 ScrollViewer + StackPanel 原排版
+      · 新增 CreateCopyButton(command)：字号 11 / 透明底 / 无边框 / Focusable=false /
+        Cursor=Hand / ToolTip = 该条命令全文
+      · 新增 CopyOneLine(text, button)：ClipboardHelper.SetText → 按钮文字「已复制」，
+        1.2 秒后还原；全页共用一个 DispatcherTimer（_copyTipTimer + _copyTipButton）
+      · 只有带 Key 的行（168 行）有按钮；功能说明类的行没有
+      · 新建自检工具 AboutTest.exe
+      · 实测：Part_Content 子元素 238、行内按钮 168 个、
+        抽样 ToolTip = "tar -czf 压缩包名.tar.gz 目录路径" → exit 0
+
+  A2. 仓库迁移与首次推送
+      · git remote set-url origin https://github.com/chengabc930919/SimpleRemote.git
+      · .gitignore 追加两项：dist/、CLAUDE.md.bak（bin/ obj/ packages/ 原有规则已覆盖）
+      · 提交 6426f1f（43 个文件），push a7dc9b6..6426f1f 成功，已 -u 跟踪 origin/master
+      · 提交前脱敏：progress.txt 里测试服务器地址 → <用户提供的测试服务器>:<端口>
+      · 提交前校验：暂存区无 bin/obj/packages/dist、无 exe/zip；
+        git check-ignore 逐个验证 dist/zip/exe/bak 均被忽略；
+        git ls-remote origin master 与本地 HEAD 一致
+
+  A3. 修主机密钥每次弹框（真根因：key 里带转发器临时端口）
+      · 现象：每次连都弹"密钥未存在记录"，指纹每次都一样
+      · 用户日志证据：ssh-ed25519@52798:127.0.0.1 / @52806 / @52823（只有端口不同）
+      · 根因一：VerifyHostKey_Event 返回 1（缓冲区不足）时没把所需长度写回 readlen
+      · 根因二：key 是「算法@端口:主机」，端口在冒号前面且是临时端口；
+                原实现用 "127.0.0.1:端口" 去 Replace 永远不命中；
+                兜底 Replace 只换主机、临时端口留在 id 里 → 每次都是新记录
+      · 修法：新增 NormalizeHostKey(key, localProxyPort, targetHost, targetPort)，
+              正则 ^(?<algo>.*)@(?<port>\d+):(?<host>.+)$ 解析后重建；
+              回环/本机端口 → 算法@真实端口:真实主机；直连与不认识的格式原样返回
+      · HostKeyCandidates 改为基于归一结果生成候选（标准形态 + 不带端口形态）
+      · 新建自检工具 HostKeyNameTest.exe
+      · 实测：52798/52806/52823 三个端口都归一成 ssh-ed25519@22:10.0.0.5；
+        直连原样返回；非标准格式原样返回 → exit 0
+      · 新增 %TEMP%\SimpleRemote\hostkey.log（动作/key/长度/SHA256前16位，不含口令）
+
+  A4. 转发器断开诊断（proxy.log）
+      · TcpKeepAliveProxy.Pump 记录：方向 / 原因（FIN 还是 RST）/ 断开前该方向空闲秒数
+      · Handle 记录连接建立（含目标与保活秒数）与连接失败原因
+      · Describe(exception) 把 SocketError 翻译成 ConnectionReset / TimedOut / 网络不可达等
+      · 日志升级：毫秒时间戳 + 全局序号 #N（Interlocked 自增）
+      · 新增两条事件：「转发器释放（页面关闭或主动清理…）」「PuTTY 已退出（终端会话结束）」
+      · LogProxy 由 private 改 internal static，供 RemoteControl_ssh 调用
+      · 新建自检工具 ProxyLogTest.exe；实测日志：
+          #1 连接建立 → #2 上行 FIN → #3 下行 Interrupted（格式与落盘均正确）
+
+  A5. 掉线问题定案：TMOUT=1800
+      · 用户实测：直连 A 掉、直连 B 不掉；A 的 ClientAliveInterval 改 60 与改 0 都掉
+      · proxy.log：断开前两个方向空闲都是 0 秒，上行读到 0 字节（FIN）
+        → 链路一直有数据，不是空闲超时，是对端按协议主动结束
+      · 掉线周期 ~30 分钟
+      · 会话里 echo "TMOUT=[$TMOUT]" → 1800 → 完全对上
+      · 结论：bash 的 TMOUT 只统计键盘输入、不统计屏幕输出；
+              内核 TCP keepalive 与 SSH keepalive 都不被它计数
+      · 客户端无法规避（伪造按键被明令禁止）→ 只能服务端 unset/放宽
+      · 已写入 CLAUDE.md §7.6.5 与 §8 实测表；lessons 第 45 节
+
+  A6. 文档三件套本轮同步
+      · CLAUDE.md：§7.6.4 日志示例改成新格式 + 新增序号判读法；
+                   §10 工具表补 HostKeyNameTest / ProxyLogTest / AboutTest；
+                   §11 第 3 条改为"已定位 TMOUT"；末尾新增 §19 仓库与敏感信息
+      · progress.txt：本段（四十）
+      · lessons.md：第 46 节（提交与推送的两类风险）
+
+【B. 进行中】
+
+  B1. 代码侧：无我方未完成的改动，最后一次构建通过。
+      exe = 3,450,368 B（2026-11-10 13:51:46）；zip = 2,772,100 B
+      csproj 已还原（COMReference=2 / obj-interop=0）
+
+  B2. git 侧：HEAD 仍是 6426f1f，工作区有 5 个已改未提交文件：
+        M CLAUDE.md
+        M progress.txt
+        M lessons.md
+        M SimoleRemote/Container/RemoteControl_ssh.xaml.cs     ← 主机密钥归一化
+        M SimoleRemote/Core/TcpKeepAliveProxy.cs               ← 断开诊断 + 日志升级
+      → 待办 P1-2 就是提交并推送这 5 项（构建物已被 .gitignore 挡住，安全）
+
+【C. 待办（按优先级排序）】
+
+  P0-1  用户实测：接受指纹 → 断开 → 再连，应不再弹框；
+        检查 %TEMP%\SimpleRemote\hostkey.log 是否「已保存」后一直「命中」
+        对应文件/方法：RemoteControl_ssh.xaml.cs 的 NormalizeHostKey / VerifyHostKey_Event
+  P0-2  用户侧执行：服务端关闭或放宽 TMOUT，重连观察 40 分钟以上确认不再掉线
+        命令：echo 'unset TMOUT' | sudo tee /etc/profile.d/zz-no-timeout.sh && sudo chmod +x …
+        验证：echo "TMOUT=[$TMOUT]" 打印空
+  P0-3  用户实测：关于页每条命令右侧小「复制」，点击变「已复制」，Ctrl+V 只有一条命令
+  P1-1  用户实测：标签右键菜单（关闭其他 / 关闭全部 / 打开文件管理）
+  P1-2  提交并推送本轮 5 个改动（提交信息需说明：主机密钥归一化 + 断开诊断日志升级）
+  P2-1  SFTP 端到端验证（权限/属主显示、目录整传、编辑自动回传）—— 本机无 SSH 服务器
+  P2-2  跳板机端到端验证（ForwardedPortLocal 转发）—— 待真机
+  P3-1  遗留：telnet 页未接保活转发器与代理；RDP 页未接代理（均不在本轮范围）
+  P3-2  已决定不做：终端右键菜单（保持 PuTTY 原生行为，理由见 CLAUDE.md §7.6）
+
+【D. 中断点（精准定位）】
+
+  D1. 代码/构建：无中断点。最后一处代码改动是
+        SimoleRemote/Core/TcpKeepAliveProxy.cs 的 LogProxy（毫秒+序号）与 Dispose 事件记录；
+        SimoleRemote/Container/RemoteControl_ssh.xaml.cs 第 ~212 行新增"PuTTY 已退出"事件记录。
+        构建已通过（exit 0），无需继续。
+
+  D2. git：中断在"待提交"——HEAD 6426f1f，5 项已改未提交、未推送。
+      中断原因：本轮先做文档收口，把文档与代码一起提交更清晰。
+      恢复方式：git add -A → 复核暂存清单 → commit → push（流程见 CLAUDE.md §19）。
+
+  D3. 验证：中断在"等用户实测"——主机密钥与 TMOUT 两条都必须有真机结果才能关闭。
+      · 主机密钥若仍弹框：看 hostkey.log 是"只有已保存没有命中"（写入没落库）
+        还是"一直查不到且无已保存"（PuTTY 没触发保存回调），两种情况处理完全不同。
+      · TMOUT 若改完仍掉：再取 proxy.log 的 #序 与空闲秒数，看是否换了别的原因
+        （RST / TimedOut / 空闲很大），按 CLAUDE.md §7.6.4 判读表走。
+
+【E. 本轮关键数值备忘】
+  exe 3,450,368 B / zip 2,772,100 B / 冒烟 10s 159.1 MB
+  XamlTest 4 项 OK；ProxyTest OK（KeepAliveApplied=True）；MenuTest 4 区块 224 行
+  AboutTest 168 个复制按钮；HostKeyNameTest 4 项 OK；ProxyLogTest 日志格式正确

@@ -208,10 +208,11 @@ namespace SimpleRemote.Container
                     Dispatcher.Invoke(() => { OnFatalError?.Invoke("错误", errorText); });
                 }
 
-                _putty.Dispose();
-                _putty = null;
-                DisposeProxy();
-                if (_privateKey != null) File.Delete(_privateKey);
+                    //Create 返回说明 PuTTY 已经退出（用户关窗口 / 收到服务端断开 / 内部错误）
+                    TcpKeepAliveProxy.LogProxy("PuTTY 已退出（终端会话结束），随后关闭转发器");
+                    _putty.Dispose();
+                    _putty = null;
+                    DisposeProxy();                if (_privateKey != null) File.Delete(_privateKey);
                 GC.Collect();
                 GC.SuppressFinalize(this);
             });
@@ -253,23 +254,53 @@ namespace SimpleRemote.Container
         /// 把 PuTTY 看到的 "127.0.0.1:本地端口" 还原成真实服务器，
         /// 使主机密钥仍然按服务器地址记录，行为与直连时一致。
         /// </summary>
+        /// <summary>
+        /// 把 PuTTY 传进来的、形如 ssh-ed25519@52798:127.0.0.1 的 key
+        /// 归一成"真实服务器"的稳定形态 ssh-ed25519@22:10.0.0.5。
+        ///
+        /// 【为什么必须归一】这个 key 里带的是**本机转发器的临时端口**，每连一次就变一个：
+        /// 不归一的话"存进去的 id"和"下次查的 id"永远不同 →
+        /// 表现为每次连接都弹指纹确认框，而指纹每次都一模一样。
+        ///
+        /// 注意 key 的格式是 算法@端口:主机，**端口在冒号前面**，
+        /// 所以不能用 "127.0.0.1:端口" 这种写法去替换。
+        /// </summary>
         private string MapHostKey(string key)
         {
             TcpKeepAliveProxy proxy = _proxy;
-            if (proxy == null || string.IsNullOrEmpty(key)) return key;
-
-            string local = "127.0.0.1:" + proxy.LocalPort;
-            if (key.IndexOf(local, StringComparison.Ordinal) >= 0)
-            {
-                return key.Replace(local, _targetHost + ":" + _targetPort);
-            }
-            if (key.IndexOf("127.0.0.1", StringComparison.Ordinal) >= 0)
-            {
-                return key.Replace("127.0.0.1", _targetHost);
-            }
-            return key;
+            return NormalizeHostKey(key, proxy == null ? 0 : proxy.LocalPort, _targetHost, _targetPort);
         }
 
+        /// <summary>
+        /// 主机密钥 id 的归一化实现（静态，便于单测）。
+        /// localProxyPort 传 0 表示当前没有用转发器（直连）。
+        /// </summary>
+        private static string NormalizeHostKey(string key, int localProxyPort, string targetHost, int targetPort)
+        {
+            if (string.IsNullOrEmpty(key)) return key;
+            if (string.IsNullOrEmpty(targetHost)) return key;
+
+            System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(
+                key, @"^(?<algo>.*)@(?<port>\d+):(?<host>.+)$");
+            if (!match.Success) return key;
+
+            string algo = match.Groups["algo"].Value;
+            int port;
+            int.TryParse(match.Groups["port"].Value, out port);
+            string host = match.Groups["host"].Value;
+
+            bool isLoopback = host == "127.0.0.1" || host == "::1" || host == "localhost";
+            bool isOurEphemeralPort = localProxyPort > 0 && port == localProxyPort;
+
+            //只有"指向本机回环"（或正好是我们转发器的临时端口）的才还原成真实服务器；
+            //直连时 host 本身就是真实服务器，保持原样。
+            if (isLoopback || isOurEphemeralPort)
+            {
+                return algo + "@" + targetPort + ":" + targetHost;
+            }
+
+            return key;
+        }
         /// <summary>
         /// 连接成功
         /// </summary>
@@ -327,29 +358,133 @@ namespace SimpleRemote.Container
         }
 
         /// <summary>
-        /// 读取主机key
+        /// 读取主机key。
+        ///
+        /// 返回值约定：0=已把密钥拷进 otherstr；1=缓冲区不够；2=没有记录。
+        /// 【关键】返回 1 时必须把所需长度写回 readlen。否则调用方不知道要多大缓冲区，
+        /// 会拿同样大小反复调用，最终当成"没有记录"直接弹指纹确认框 —— 这正好对应
+        /// "每次都问一遍、指纹还都一样"的现象。
         /// </summary>
         private int VerifyHostKey_Event(string key, IntPtr otherstr, ref int readlen)
         {
-            byte[] value = DatabaseServices.GetSshHostKey(MapHostKey(key));
-            if (value == null) return 2;
-            if (readlen < value.Length) return 1;
+            byte[] value = FindStoredHostKey(key);
+            if (value == null)
+            {
+                LogHostKey("查不到", key, null);
+                return 2;
+            }
+
+            if (readlen < value.Length)
+            {
+                readlen = value.Length;   //告诉调用方需要多大
+                LogHostKey("缓冲区不足", key, value);
+                return 1;
+            }
 
             readlen = value.Length;
             Marshal.Copy(value, 0, otherstr, readlen);
+            LogHostKey("命中", key, value);
             return 0;
         }
 
         /// <summary>
-        /// 写入主机key
+        /// 写入主机key。
+        ///
+        /// 同一条连接可能被 PuTTY 写成 "host" 或 "host:port"，所以把**所有候选写法各存一份**，
+        /// 下次无论用哪种写法查都能命中。
         /// </summary>
         private void StoreHostKey_Event(string key, IntPtr otherstr, int readlen)
         {
+            if (readlen <= 0) return;
+
             byte[] value = new byte[readlen];
             Marshal.Copy(otherstr, value, 0, readlen);
-            DatabaseServices.SetSshHostKey(MapHostKey(key), value);
+
+            foreach (string candidate in HostKeyCandidates(key))
+            {
+                try { DatabaseServices.SetSshHostKey(candidate, value); }
+                catch (Exception e) { Debug.WriteLine("保存主机密钥失败：" + e.Message); }
+            }
+
+            LogHostKey("已保存", key, value);
         }
 
+        /// <summary>按候选写法依次查主机密钥，命中即返回</summary>
+        private byte[] FindStoredHostKey(string key)
+        {
+            foreach (string candidate in HostKeyCandidates(key))
+            {
+                try
+                {
+                    byte[] value = DatabaseServices.GetSshHostKey(candidate);
+                    if (value != null && value.Length > 0) return value;
+                }
+                catch (Exception e)
+                {
+                    Debug.WriteLine("读取主机密钥失败：" + e.Message);
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 一条连接的主机密钥候选 id：
+        /// 1) 经 MapHostKey 还原成真实服务器后的写法；
+        /// 2) 去掉端口后的纯主机名；
+        /// 3) 补上 ":22" 的写法。
+        /// 用来兼容 PuTTY 不同配置下 "host" / "host:port" 的差异。
+        /// </summary>
+        private System.Collections.Generic.IEnumerable<string> HostKeyCandidates(string rawKey)
+        {
+            if (string.IsNullOrEmpty(rawKey)) yield break;
+
+            string normalized = MapHostKey(rawKey);
+            yield return normalized;      //标准写法：算法@真实端口:真实主机
+
+            //兼容：某些版本可能不带端口，只给"算法@主机"
+            System.Text.RegularExpressions.Match match = System.Text.RegularExpressions.Regex.Match(
+                normalized, @"^(?<algo>.*)@(?<port>\d+):(?<host>.+)$");
+            if (match.Success)
+            {
+                string algo = match.Groups["algo"].Value;
+                string host = match.Groups["host"].Value;
+                yield return algo + "@" + host;
+            }
+        }
+        /// <summary>
+        /// 主机密钥诊断日志。只记 key、长度、SHA256 前 16 位，**不记任何密码**。
+        /// 路径 %TEMP%\SimpleRemote\hostkey.log，超过 200KB 自动重置。
+        /// </summary>
+        private static void LogHostKey(string action, string key, byte[] value)
+        {
+            try
+            {
+                string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SimpleRemote");
+                if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+
+                string file = System.IO.Path.Combine(dir, "hostkey.log");
+                System.IO.FileInfo info = new System.IO.FileInfo(file);
+                if (info.Exists && info.Length > 200 * 1024) System.IO.File.Delete(file);
+
+                string digest = "-";
+                if (value != null)
+                {
+                    using (System.Security.Cryptography.SHA256 sha = System.Security.Cryptography.SHA256.Create())
+                    {
+                        byte[] hash = sha.ComputeHash(value);
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < 8; i++) sb.Append(hash[i].ToString("x2"));
+                        digest = sb.ToString();
+                    }
+                }
+
+                string line = string.Format("{0:yyyy-MM-dd HH:mm:ss}  {1}\tkey=\"{2}\"\tlen={3}\tsha256={4}",
+                    DateTime.Now, action, key, value == null ? 0 : value.Length, digest);
+
+                System.IO.File.AppendAllText(file, line + Environment.NewLine, Encoding.UTF8);
+            }
+            catch { }
+        }
         /// <summary>
         /// 键盘按下事件
         /// </summary>

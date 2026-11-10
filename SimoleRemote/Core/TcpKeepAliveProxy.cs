@@ -114,20 +114,24 @@ namespace SimpleRemote.Core
                 remote.Connect(_targetHost, _targetPort);
                 EnableKeepAlive(remote.Client);
 
+                LogProxy(string.Format("连接建立  本机端口={0} → {1}:{2}（TCP 保活 {3} 秒）",
+                    LocalPort, _targetHost, _targetPort, _keepAliveSeconds));
+
                 NetworkStream localStream = local.GetStream();
                 NetworkStream remoteStream = remote.GetStream();
 
                 //上行：PuTTY -> 服务器
-                Thread up = new Thread(() => Pump(localStream, remoteStream));
+                Thread up = new Thread(() => Pump(localStream, remoteStream, "上行(客户端->服务器)"));
                 up.IsBackground = true;
                 up.Start();
 
                 //下行：服务器 -> PuTTY（在当前线程里跑）
-                Pump(remoteStream, localStream);
+                Pump(remoteStream, localStream, "下行(服务器->客户端)");
             }
-            catch
+            catch (Exception e)
             {
-                //任何异常都只影响这一条会话，吞掉即可
+                LogProxy(string.Format("连接失败  本机端口={0} → {1}:{2}  原因={3}",
+                    LocalPort, _targetHost, _targetPort, Describe(e)));
             }
             finally
             {
@@ -136,23 +140,100 @@ namespace SimpleRemote.Core
             }
         }
 
-        /// <summary>单向搬运字节；一方结束就整体关闭（简化半关闭处理）</summary>
-        private static void Pump(NetworkStream from, NetworkStream to)
+        /// <summary>
+        /// 单向搬运字节；一方结束就整体关闭（简化半关闭处理）。
+        ///
+        /// 顺带记录**断开原因**和**该方向断开前的空闲秒数**：
+        /// 这两个信息能直接指认"服务端正常结束"还是"中间设备强拆"，以及是否按空闲时间判决。
+        /// </summary>
+        private void Pump(NetworkStream from, NetworkStream to, string direction)
         {
             byte[] buffer = new byte[8192];
+            long lastActivity = Environment.TickCount;
+            string reason;
+
             try
             {
                 while (true)
                 {
                     int read = from.Read(buffer, 0, buffer.Length);
-                    if (read <= 0) break;
+                    if (read <= 0)
+                    {
+                        reason = "对端正常关闭（读到 0 字节 / FIN）";
+                        break;
+                    }
+
+                    lastActivity = Environment.TickCount;
                     to.Write(buffer, 0, read);
                 }
             }
-            catch { }
+            catch (Exception e)
+            {
+                reason = "异常中断：" + Describe(e);
+            }
+
+            long idleSeconds = (Environment.TickCount - lastActivity) / 1000;
+            LogProxy(string.Format("连接断开  本机端口={0}  方向={1}  原因={2}  断开前该方向空闲 {3} 秒",
+                LocalPort, direction, reason ?? "未知", idleSeconds));
 
             try { from.Close(); } catch { }
             try { to.Close(); } catch { }
+        }
+
+        /// <summary>把异常翻译成能看出"是 FIN 还是 RST"的文字</summary>
+        private static string Describe(Exception e)
+        {
+            if (e == null) return "未知";
+
+            SocketException socketError = e as SocketException;
+            if (socketError == null && e.InnerException != null) socketError = e.InnerException as SocketException;
+
+            if (socketError != null)
+            {
+                switch (socketError.SocketErrorCode)
+                {
+                    case SocketError.ConnectionReset:
+                        return "ConnectionReset（RST 强拆）";
+                    case SocketError.ConnectionAborted:
+                        return "ConnectionAborted（本机协议栈中止）";
+                    case SocketError.TimedOut:
+                        return "TimedOut（重传超时，链路可能已断）";
+                    case SocketError.NetworkUnreachable:
+                    case SocketError.HostUnreachable:
+                        return "网络/主机不可达";
+                    default:
+                        return socketError.SocketErrorCode + "（" + socketError.Message + "）";
+                }
+            }
+
+            return e.GetType().Name + "：" + e.Message;
+        }
+
+        private static long _logSequence;
+
+        /// <summary>
+        /// 转发器诊断日志：回答"谁先关""断开前空闲多久""保活有没有配上"。
+        /// 每行带毫秒时间戳和全局递增序号，便于判断两条"断开"记录的先后。
+        /// 路径 %TEMP%\SimpleRemote\proxy.log，超过 300KB 自动重置；不含任何口令。
+        /// </summary>
+        internal static void LogProxy(string text)
+        {
+            try
+            {
+                string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "SimpleRemote");
+                if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir);
+
+                string file = System.IO.Path.Combine(dir, "proxy.log");
+                System.IO.FileInfo info = new System.IO.FileInfo(file);
+                if (info.Exists && info.Length > 300 * 1024) System.IO.File.Delete(file);
+
+                long sequence = System.Threading.Interlocked.Increment(ref _logSequence);
+                string line = string.Format("{0:yyyy-MM-dd HH:mm:ss.fff}  #{1,-4} {2}",
+                    DateTime.Now, sequence, text);
+
+                System.IO.File.AppendAllText(file, line + Environment.NewLine, System.Text.Encoding.UTF8);
+            }
+            catch { }
         }
 
         /// <summary>对出站 socket 开启 TCP 保活（逐 socket，不依赖注册表）</summary>
@@ -187,7 +268,8 @@ namespace SimpleRemote.Core
 
         public void Dispose()
         {
-            _stopped = true;
+                        LogProxy("转发器释放（页面关闭或主动清理，会连带关闭其下所有连接）");
+_stopped = true;
             try { _listener.Stop(); } catch { }
         }
     }
