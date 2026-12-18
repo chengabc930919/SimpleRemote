@@ -1,0 +1,5 @@
+/build/
+/lib/
+/test-lib/
+*.vault
+*.lock

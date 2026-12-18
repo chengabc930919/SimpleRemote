@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8">
+<style>html,body,#screen{height:100%;margin:0;overflow:hidden;background:#101b2c}body{box-sizing:border-box;padding:6px}</style>
+</head><body><div id="screen"></div>
+<script>
+window.onerror=function(m){alert("E"+m)};
+function init(size,light,font){
+    var bg=light?"#f6f8fb":"#101b2c", fg=light?"#13273e":"#dce8f4";
+    document.body.style.background=document.getElementById("screen").style.background=bg;
+    var family=decode(font);
+    if(family==="新宋体"||family==="NSimSun")family='"新宋体",NSimSun,Consolas';
+    window.term=new Terminal({fontSize:size,fontFamily:family+", monospace",cursorBlink:true,
+        rendererType:"dom",scrollback:5000,theme:{background:bg,foreground:fg,cursor:light?"#006a72":"#53dbc4"}});
+    var screenNode=document.getElementById("screen");
+    term.open(screenNode);
+    term.onData(function(data){alert("D"+data)});
+    term.onResize(function(s){alert("R"+s.cols+","+s.rows)});
+    function fit(){
+        var dims=term._core._renderService.dimensions;
+        if(!dims.actualCellWidth||!dims.actualCellHeight||!screenNode.clientWidth)return;
+        var cols=Math.floor((screenNode.clientWidth-20)/dims.actualCellWidth);
+        var rows=Math.floor(screenNode.clientHeight/dims.actualCellHeight);
+        if(cols>1 && rows>0)term.resize(cols,rows);
+    }
+    window.onresize=fit;
+    setTimeout(fit,100);
+    term.focus();
+}
+function decode(s){return decodeURIComponent(escape(atob(s)))}
+function display(s){term.write(decode(s))}
+function paste(s){term.paste(decode(s))}
+</script></body></html>

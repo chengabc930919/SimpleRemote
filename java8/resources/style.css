@@ -1,0 +1,41 @@
+.root {
+    -fx-font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    -fx-font-size: 13px;
+    -fx-accent: #087c78;
+    -fx-focus-color: #16877e;
+    -fx-faint-focus-color: transparent;
+    -fx-background-color: #f3f6fa;
+}
+.label { -fx-text-fill: #243650; }
+.button, .menu-button, .combo-box, .text-field {
+    -fx-background-color: white;
+    -fx-background-radius: 5;
+    -fx-border-color: #ccd6e0;
+    -fx-border-radius: 5;
+    -fx-padding: 6 11;
+    -fx-text-fill: #162e48;
+}
+.combo-box, .menu-button { -fx-padding: 1 4; }
+.text-field:focused, .button:hover, .menu-button:hover { -fx-border-color: #087c78; }
+.primary { -fx-background-color: #087c78; -fx-border-color: #087c78; -fx-text-fill: white; }
+.primary:hover { -fx-background-color: #066662; }
+.profile-form, .profile-form > .viewport { -fx-background-color: white; -fx-padding: 0; }
+.profile-form .grid-pane { -fx-background-color: white; }
+.home, .side, .tree-view, .tree-cell { -fx-background-color: white; }
+.title { -fx-font-size: 21; -fx-font-weight: bold; }
+.muted { -fx-text-fill: #57718c; }
+.tree-cell { -fx-padding: 7 3; -fx-text-fill: #213952; }
+.tree-cell:filled:hover { -fx-background-color: #f1f5f8; }
+.tree-cell:filled:selected { -fx-background-color: #d7f0ec; -fx-text-fill: #125753; }
+.badge { -fx-text-fill: #046761; -fx-background-color: #e0f3f0; -fx-padding: 2 5; -fx-background-radius: 4; -fx-font-size: 11; }
+.tab-pane .tab-header-background { -fx-background-color: #eaf0f6; }
+.tab-pane .tab { -fx-padding: 7 13; -fx-background-color: #eaf0f6; }
+.tab-pane .tab:selected { -fx-background-color: white; -fx-border-color: #087c78 transparent transparent transparent; -fx-border-width: 3 0 0 0; }
+.tab-pane .tab:selected .focus-indicator { -fx-border-color: transparent; }
+.split-pane { -fx-padding: 0; }
+.split-pane-divider { -fx-background-color: #dce5ec; -fx-padding: 0 2; }
+.tool-bar { -fx-background-color: #f5f8fb; -fx-padding: 8; }
+.table-view { -fx-background-color: white; -fx-border-color: #dce5ec; }
+.table-view .column-header, .table-view .filler { -fx-background-color: #eaf0f6; -fx-padding: 6 3; }
+.table-row-cell { -fx-cell-size: 29px; }
+.menu-item:focused .label { -fx-text-fill: white; }

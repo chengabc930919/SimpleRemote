@@ -712,3 +712,115 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
 - **诊断日志不入库**：`%TEMP%\SimpleRemote\hostkey.log`、`proxy.log` 都在临时目录且不含口令。
 - 交付物：`SimoleRemote\bin\Release\SimpleRemote.exe`（3,450,368 B）
   + `dist\SimpleRemote-1.2.0-fix.zip`（2,772,100 B）。
+
+---
+
+## 20. 文件浏览图标与指定程序编辑（2026-11-19）
+
+- `RemoteControl_file` 的本地、远程列表共用 `FileNameCellTemplate`，名称左侧显示矢量图标。
+  `FilePaneItem.GetItemKind()` 按目录及扩展名分成 **目录 / 文本 / 脚本 / 代码 / ZIP / JAR / 其他文件**七类；
+  分类只用于显示，不读取文件内容、不改变传输与排序逻辑。
+- 远程文件右键同一级相邻显示两个菜单项：
+  1. 「编辑」：保持原来的 Windows 默认关联程序逻辑；
+  2. 「自定义编辑」：通过 `OpenFileDialog` 选择本机 `.exe`，本次选中的全部文件都用该程序打开。
+- 两个入口都复用原有的“下载到临时目录 → 单监控线程检测保存 → 自动上传回原路径”流程。
+  指定程序只决定如何启动本地副本，不建立或修改 Windows 文件关联，也不持久化 exe 路径。
+- 当前仓库基线是 `5239eef`；§19 中 `6426f1f` 与“待提交 5 项”属于上一轮历史记录，不是当前 Git 状态。
+- 本轮产物：`SimpleRemote.exe` 3,456,512 B；`SimpleRemote-1.2.0-fix.zip` 2,774,350 B。
+- 真机边界：XAML、分类与启动参数已做本地验证；远程文件保存后自动回传仍需连接真实 SSH/SFTP 服务器实测。
+
+---
+
+## 21. 主窗口退出与 PuTTY 线程清理（2026-11-19）
+
+- 保留原托盘语义：启用托盘时点主窗口叉号仍隐藏到托盘；未启用托盘时才真正退出。
+- 真正退出统一经过 `ExitApplication()` / `MetroWindow_Closing`，先关闭全部远程标签，触发各连接控件的 `Release()`，再释放托盘资源。
+- SSH / Telnet 的 `Putty_Create` 工作线程设为后台线程，避免清理异常时前台线程继续阻止进程结束。
+- 托盘菜单「退出」和启动错误对话框的退出动作也走同一清理路径，不再直接跳过标签释放。
+- 本机已在 `TrayIcon=False` 下用 `CloseMainWindow()` 验证进程自行退出；真实 SSH / Telnet 连接中的退出仍需真机复验。
+
+---
+
+## 22. SimpleRemote 的 JDK 8 移植与主页调整（2026-12-18）
+
+**当前目标**　在 Windows 上开发能覆盖原版所有功能的 Java 8 客户端。Java 源码、资源、测试和构建都放在 `java8/`。原版继续作为行为参照，保留工作区已有修改。当前还有显著差异，不能宣称完全等价。功能验收表是 [java8/PORTING.md](java8/PORTING.md)，使用说明见 [java8/README.md](java8/README.md)。本节补充 §12–§21，原版的 .NET 命名、编译、BOM 和依赖约束不直接套到 Java 工程。
+
+### 22.1 技术栈与版本依据
+
+| 范围 | 核实的版本与用途 |
+|---|---|
+| 本机系统 | Windows x64 10.0.19045，Windows PowerShell 5.1.19041.6456，curl.exe 8.13.0。以上为本次环境，不是最低系统版本声明 |
+| 原版方案 | `MetroApp.sln`，C#、.NET Framework 4.5、WPF、WinForms 互操作，ToolsVersion 15.0，VS2019 Build Tools，MSBuild 16.11.2.50704，net45 引用程序集 1.0.3。原记录列 C# 7.3，三个 .csproj 未单独锁 LangVersion |
+| 原版程序及界面 | SimpleRemote 1.2.0.0、MahApps.Metro 1.6.0.0、AutoUpdate 1.0.0.0。Dragablz/Dockablz、WpfDragDrop、托盘与通知控件为仓库源码，未确认独立发布号 |
+| 原版本地服务、存储和原生组件 | LiteDB 程序集 4.1.4.0，SSH.NET 2020.0.2（net40），MemoryModule 1.0.0.2，定制 PuTTY x86/x64 压缩资源没有已核实的上游版本。MSTSCLib、AxMSTSCLib COM 类型库 1.0，原版分别使用客户端 7 与 9。此机 mstsc.exe、mstscax.dll 文件版本均为 10.0.19041.4522 |
+| 原版打包 | 主程序 Costura.Fody 3.3.3、Fody 4.2.1，更新程序 Costura.Fody 3.3.2、Fody 4.0.2、SharpZipLib 文件版本 1.1.0.145。各组件版本以程序集、packages.config、csproj 和二进制文件属性为准 |
+| Java 运行与构建 | Oracle JDK 与 javac 1.8.0_321，JRE 1.8.0_321-b07，HotSpot 64 位 25.321-b07，class 主版本 52。JavaFX 8.0.321-b07 带 WebView/WebKit，AWT 托盘、字体与 Swing 文件系统接口来自同一 JDK。构建使用 PowerShell、javac、jar，无 Maven、Gradle 或 npm 构建步骤 |
+| Java 前端 | JavaFX Controls、CSS、WebView、HTML 与 JavaScript。xterm.js 4.19.0 由 `org.webjars.npm:xterm` 本地加载，不使用在线页面或 Node 服务 |
+| Java 协议层 | `com.github.mwiede:jsch:2.28.9` 提供 SSH、端口转发、SFTP，`org.bouncycastle:bcprov-jdk18on:1.87` 提供密码算法，`commons-net:commons-net:3.12.0` 提供 Telnet，运行时需要 `commons-io:commons-io:2.20.0`。RDP 目前使用系统 mstsc，未嵌入 |
+| Java 存储与 Windows 互操作 | JDK 8 Properties、NIO、JCE 与 Windows 当前用户 DPAPI，`net.java.dev.jna:jna:5.17.0` 和 `net.java.dev.jna:jna-platform:5.17.0`。这是本地桌面应用，没有独立 HTTP 后端、数据库服务器或 REST 接口 |
+| 测试工具 | Python 3.13.8、AsyncSSH 2.24.2。本机隔离目录还有 cryptography 51.0.1、cffi 2.1.1、pycparser 3.12、typing_extensions 4.16.0。仅用于测试，不随运行包发布。Java 测试用 `-ea` 和 JavaFX 图形桌面 |
+
+### 22.2 文件职责和命名
+
+| 文件或符号 | 现行约定与职责 |
+|---|---|
+| 原版 | 继续按 §13。目录保留 `SimoleRemote`，命名空间 `SimpleRemote.*`。类、方法和属性 PascalCase，私有字段 `_camelCase`，参数和局部变量 camelCase，接口前缀 I。XAML 与后置成对，保留 `RemoteControl_file.xaml.cs`、`PART_` 及原始集合名 |
+| Java 目录和文件 | `java8/src/remote/`，包名 `remote` 小写。源文件与主类型同名，类型及内部类 PascalCase，现有缩写 `UI`、`Rdp` 保留。4 空格，左花括号同一行。方法、参数、成员及局部变量 lowerCamelCase，如 `showWorkspace`、`initialDirectory`、`keyInfo`。常量 UPPER_SNAKE_CASE，如 `CRYPTPROTECT_UI_FORBIDDEN`、`OPTIONS` |
+| 应用与控件 | `Main.java` 管生命周期、主页树、标签、设置和托盘。`Editor.java` 复用主机表单与协议默认设置。`UI.java` 放弹窗、线程调度及通用表单。控件 ID 用 lowerCamelCase，如 `terminalFont`、`localDir`、`remoteDir`，界面文案用中文 |
+| 模型与存储 | `Profile.java` 管校验、UUID、设置继承与跳板机解析。`Vault.java` 独占锁、加解密、保存、指纹。键名如 `item.<id>.<field>`、`defaults.<协议>.<field>`、`key.[主机]:端口`、`defaultJump`、`local`。协议值 `SSH`、`Telnet`、`RDP`、`目录`、`跳板机` 与现有比较逻辑一致 |
+| 会话与文件 | `Connection.java` 管网络、认证、保活及隧道，`Terminal.java` 管输入输出、重连与释放，`Screen.java` 接 WebView，`Rdp.java` 启动系统客户端。`Browser.java` 管双栏、队列、编辑监视，`Transfers.java` 管递归、路径和覆盖保护 |
+| 资源、脚本与测试 | `resources/terminal.html`、`style.css`、`commands.txt` 用小写文件名，CSS 类如 `profile-form`，JS 函数如 `init`、`display`。`build.ps1`、`run.cmd`、`dependencies.txt` 保持固定入口。PowerShell 参数如 `-Package`，环境变量如 `JDK8_HOME`。`test/Checks.java`、`ProtocolChecks.java` 沿用 Java 风格，`test/loopback.py` 用 snake_case 函数与 PascalCase 类 |
+| 交付和记录 | 新版 `build/SimpleRemote-JDK8.jar`、`build/SimpleRemote-JDK8.zip`，保留相对位置 `../lib/`。根目录 `CLAUDE.md`、`progress.txt`、`lessons.md` 只追加，保留首个 BOM 和旧字节。`java8/README.md`、`java8/PORTING.md` 更新当前说明，UTF-8 无 BOM、LF |
+
+### 22.3 用户指定的交互及兼容边界
+
+1. 主机树与配置都在固定“主页”内。切到 SSH、Telnet、SFTP 后，工作区占满标签下方，不能在左边永久保留主机栏。编辑和删除走右键，保留 F2、Delete 和多选。选中目标、确认子项范围后才允许删除。
+2. SSH 与 Telnet 字体使用系统等宽字体下拉，未指定时优先新宋体。旧库已有明确字体要保留。Windows 可能显示 `NSimSun`，表单、全局默认、实际渲染三处要一致。
+3. 每个 SSH 连接独立保存默认本地目录 `localDir`、默认远程目录 `remoteDir`，可浏览本地路径。新建留空时本地回桌面，远程回家目录。全局 `local` 存常用本地目录，每台主机 `remote` 存常用远程目录。旧版缺少新字段时兼容原先的首个常用项，空值与缺字段不同。
+4. 仅在“主页 → 设置 → SSH 跳板机”维护跳板机。未配置时下拉只显示直连、跟随全局默认。设置中的增删改和设默认立即保存。指定项缺失或默认未配置时明确报错。跳板机全局独立，不能随目录删除。
+5. 新装默认免输主密码，主密码可在“设置 → 常规 → 启动保护”设置、更改、取消。旧 Java 密码库保持密码保护，不能未解锁就自动降级。设置页显示连接库实际路径。原 WPF LiteDB 尚未导入。
+6. 终端右键保持粘贴。文件页“编辑”和“自定义编辑”并列，后者只选本次程序，保存回传共用一套监视。文件页和终端都应在真正退出时释放资源。点叉隐藏到托盘和真正退出要分开处理。
+
+### 22.4 未完成任务必须遵循的接口与安全约束
+
+- 入口 `Main.start` 按 `-Dremote.home` 或 `user.home/.simpleremote8` 查找 `connections.vault`。同名 `.lock` 是并发保护。配置变更经 `Vault.update`，先写快照、同步文件、原子替换，再刷新内存。禁止把读失败、密码错误或账户不符当作空库重建。
+- 密码格式 `0x53524a01` 保持 16 字节随机盐、PBKDF2WithHmacSHA256 600000 轮、256 位密钥。账户格式 `0x53524a02` 用当前 Windows 用户 DPAPI 包装随机 32 字节密钥，先写封装长度再写封装数据。两种格式随后均为 12 字节随机 IV 与 AES-GCM 密文，认证标签 128 位。禁止将免密改成固定密码、明文文件、所有用户可解锁的机器级保护。迁移电脑或账户前先在原机设置主密码再导出副本。
+- 不在代码、日志、记录、命令行、RDP 文件、截图或提交中放真实凭据、私钥和解密后的库内容。客户端认证必须在本地处理必要数据，缩小驻留范围。远程编辑临时文件可能含明文业务内容，须提示保留位置与风险。不得为便于编辑而自动执行下载文件。
+- LiteDB 导入只处理经授权的副本。按 §12.4 的九个集合建立映射，校验旧标识、父子引用、默认项、凭据、代理和主机密钥格式。破坏性字段改名、格式升级必须有迁移和回滚验证。禁止修改原库、种子库、PuTTY 注册表或覆盖已有 Java 库。
+- 连接先做 `Profile.validate`，再解析 `effective` 与 `jump`。SSH 指纹基于真实主机和端口，跳板机另验。首次需用户核对，变化时拒绝。禁止关闭严格校验、以随机转发端口代替目标标识、跳板失败自动直连或把重连当成断点续传。
+- WebView 只加载本地资源。传入终端内容经 UTF-8 和 Base64 编码，不拼接原始服务器文本为脚本。界面更新走 JavaFX 应用线程，网络、传输、监视放后台。SFTP 单通道操作串行化，不在界面线程等待需要界面响应的任务。
+- 禁止跟随未经核验的链接递归删除或覆盖，禁止把服务端返回名称直接拼成本地路径。覆盖前确认，写失败不可先删目标。编辑竞争、部分成功、队列取消、关闭期间未完成回传必须有可见反馈。未验证 ACL 和属主保留前不得承诺无损覆盖。
+- 保持 JDK 8、UTF-8 和项目现有命名。禁止引入要求更高 Java 版本的字节码、未经核对的第三方二进制或跳过 SHA-256 校验。不要修改原版原生 ABI、临时去掉 COM 引用、恢复已移除菜单或擅加联网更新。只处理用户指定范围，未经指示不清库、不覆盖他人改动、不提交、不推送。
+- 复验从 `java8/` 执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test` 和 `python -B -X utf8 test\loopback.py --package`。锁定七个运行依赖，使用带 JavaFX/WebKit 的真正 JDK 8。Java 端源码与测试都显式 `-encoding UTF-8`。本地回环、静态检查、真机验收分别记录，不得混报。
+
+---
+
+## 23. JDK 8 交接基线与新建 SSH 表单（2026-12-18）
+
+本节与 §22 一起使用。§22.1–22.4 保留全项目技术表、文件职责、数据格式与安全规则。本次变更只精简**全新 SSH 连接**的表单。主机编辑、复制、协议模板、Telnet、RDP、跳板机仍各走原有路径。完整版功能对照见 [java8/PORTING.md](java8/PORTING.md)，运行与构建见 [java8/README.md](java8/README.md)。
+
+### 23.1 技术边界和版本
+
+| 层次 | 当前基线 | 核对位置 |
+|---|---|---|
+| 原版对照 | SimpleRemote 1.2.0.0，C#、.NET Framework 4.5、WPF、MahApps.Metro 1.6.0.0、LiteDB 4.1.4.0、SSH.NET 2020.0.2、MSTSCLib 类型库 1.0、定制 PuTTY。原生资源与内嵌控件未标出的版本不推定 | `MetroApp.sln`、`SimoleRemote/`、`MahApps.Metro/`、`AutoUpdate/`，构建与织入版本沿用 §22.1 |
+| Java 客户端 | Windows x64，Oracle JDK、javac 1.8.0_321，JavaFX 8.0.321-b07，字节码 52。界面用 JavaFX Controls、CSS、WebView、本地 HTML 与 JavaScript，字体枚举用 AWT | `src/remote/Main.java`、`Editor.java`、`Screen.java` 以及 `resources/`。下文工程内路径相对 `java8/` |
+| 协议和终端 | JSch 2.28.9、Bouncy Castle 1.87、Commons Net 3.12.0、Commons IO 2.20.0、xterm.js 4.19.0。RDP 当前交给系统 mstsc.exe | `Connection.java`、`Terminal.java`、`Rdp.java`、`Browser.java`、`Transfers.java`。客户端直接连接服务器，无自建 HTTP 后端或 JSON 请求契约 |
+| 存储 | JDK 8 Properties、NIO、JCE、AES-256-GCM、Windows 当前用户 DPAPI，JNA 与 JNA Platform 均为 5.17.0 | `Profile.java` 和 `Vault.java`。Java 不使用 LiteDB 或 SQL。启动参数 `-Dremote.home` 指向目录，默认文件为 `%USERPROFILE%\.simpleremote8\connections.vault` |
+| 工具和测试 | Windows PowerShell 5.1.19041.6456、curl 8.13.0、Python 3.13.8、AsyncSSH 2.24.2。七个运行依赖的版本、路径与 SHA-256 以 `dependencies.txt` 为准 | `build.ps1`、`run.cmd`、`test/Checks.java`、`test/ProtocolChecks.java`、`test/loopback.py`。Python 依赖不随软件分发 |
+
+### 23.2 命名、控件与保存约定
+
+- Java 包 `remote` 小写，文件与主类型同名，类、界面组件及内部类型用 PascalCase，如 `Editor`、`Browser.Pane`。方法、参数、局部变量和实例字段用 lowerCamelCase，如 `displayEditor`、`fresh`、`newSsh`、`heading`。常量如 `OPTIONS`、`PASSWORD`、`WINDOWS` 用 UPPER_SNAKE_CASE。Java 四空格缩进，左括号同行。WPF 沿用 §13 的 PascalCase 方法、`_camelCase` 私有字段和 XAML 后置配对。
+- JavaFX 控件 ID 与数据字段分开。`#terminalFont` 对应 `font`，`#localDir` 和 `#remoteDir` 分别对应两项主机默认目录。CSS 类如 `profile-form`，JS 函数如 `display`。PowerShell 入口与参数保留 `build.ps1 -Test -Package`，环境变量用 `JDK8_HOME` 等大写形式。Python 函数用 snake_case。固定资源名、入口名、包名和库键不能为追求同一风格而改名。
+- 普通新建经 `Main.create → Profile.defaults → Main.displayEditor → Editor`。`newSsh` 同时要求非模板、类型 SSH、名称为空且库中无该 ID 的类型记录。仅此分支移除顶部“新建 SSH”、下方提示、分隔线、“备注”和“会话选项／跟随协议默认设置”。首行是名称。仍需提供主机、端口、用户、密码、私钥、跳板机、本地和远程默认目录、常用远程目录、打开方式、字符集、配色、字体和字号。
+- 新建沿用协议模板提供的初值。新建时没有继承勾选框，缺失 `inherit` 按未跟随处理。已有主机的 `description` 和 `inherit` 不删除。选中旧项或取消新建调用 `details()` 恢复页头。`Editor.apply()` 校验通过后由 `Vault.update(p::save)` 提交，成功再刷新和重选。只改变表单，不升级库头或集合结构。
+- 保留用户前序要求。主机树与配置仅在主页，编辑、删除在右键菜单，切到内置会话使用全宽。跳板机仅在设置维护，未配置时只有直连和跟随全局默认。字体为下拉，未明确配置时用新宋体。主密码可选，设置可查实际库位置。SFTP 仍区分每机默认路径、全局本地收藏和各机远程收藏，编辑和自定义编辑并列。
+
+### 23.3 禁止操作及继续开发的约束
+
+1. 禁止因删除一行会话选项而移除具体终端参数，禁止全局删除共享字段或把编辑、复制、模板误判为新建。不能清空旧记录来模拟新页面。
+2. 禁止将密码、私钥、解密后的连接库、认证值写入代码、日志、脚本参数或提交。旧库密码错误、损坏、跨账户解锁失败或锁冲突时不重建库。迁移只读原库副本，破坏性字段变化须有映射、备份及可验证的回滚办法。
+3. 禁止跳过主机密钥验证、跳板机不可用时暗中直连、写操作断线后盲目重放、上传失败前先删原件。SFTP 单通道串行，界面更新回到 JavaFX 线程。终端使用本地资源和既有编码桥接。RDP 仍须区分启动外部进程与真正内嵌。
+4. 保持 JDK 8 与 JavaFX 8 兼容，禁止无依据新增依赖、绕过哈希校验、提交本地连接库、私钥、锁、构建产物、依赖缓存或临时测试数据。不能顺手改无关原版代码，不能以强制推送处理远端分叉。
+5. 修改前先查编码和换行。Java 文本严格 UTF-8 无 BOM、LF，编译显式 `-encoding UTF-8`。三份根记录只追加，保留原 BOM 和旧字节。Git 的换行规范化与工作区字节完整性分别验证。每次表单调整要同时测新建、取消、旧连接回显，跨会话改动再做回环测试。

@@ -1,0 +1,221 @@
+SimpleRemote  /  Java 8
+
+快捷键    ·    vi / vim 与命令行
+
+模式切换
+i    ·    在光标前插入
+a    ·    在光标后插入
+I / A    ·    行首插入 / 行尾插入
+o / O    ·    下方新起一行 / 上方新起一行
+Esc    ·    回到命令模式
+:    ·    进入命令行模式（保存、替换、设置等）
+v / V / Ctrl+V    ·    字符可视 / 行可视 / 块可视
+
+光标移动
+h  j  k  l    ·    左 下 上 右
+0  /  ^  /  $    ·    行首 / 行首第一个非空字符 / 行尾
+gg  /  G    ·    文件开头 / 文件结尾
+行号 + G    ·    跳到指定行（例如 100G）
+w  /  b    ·    下一个词首 / 上一个词首
+Ctrl+f  /  Ctrl+b    ·    向下翻页 / 向上翻页
+%    ·    在配对的括号之间跳转
+
+编辑
+x    ·    删除光标处字符
+dd  /  5dd    ·    删除整行 / 删除 5 行
+yy  /  5yy    ·    复制整行 / 复制 5 行
+p  /  P    ·    粘贴到光标后 / 光标前
+u  /  Ctrl+r    ·    撤销 / 重做
+r + 字符    ·    把光标处字符替换成指定字符
+cc  /  cw    ·    改写整行 / 改写一个词
+J    ·    把下一行合并到当前行
+>>  /  <<    ·    整行右缩进 / 左缩进
+gg=G    ·    全文自动缩进（改配置文件后很有用）
+
+查找与替换
+/要查找的内容    ·    向下查找
+?要查找的内容    ·    向上查找
+n  /  N    ·    下一个 / 上一个匹配
+:%s/原内容/新内容/g    ·    全文替换
+:s/原内容/新内容/g    ·    只替换当前行
+:noh    ·    取消搜索高亮
+
+保存与退出
+:w    ·    保存
+:q    ·    退出
+:wq  或  ZZ    ·    保存并退出
+:q!    ·    不保存强制退出
+:wq!  或  :x    ·    强制保存并退出 / 有改动才保存并退出
+
+常用设置
+:set nu  /  :set nonu    ·    显示行号 / 关闭行号
+:set paste    ·    粘贴前置位，避免自动缩进打乱内容
+:!命令    ·    暂时执行一条 shell 命令
+
+光标移动
+Ctrl + A    ·    光标移到行首
+Ctrl + E    ·    光标移到行尾
+Ctrl + B  /  Ctrl + F    ·    后退一个字符 / 前进一个字符
+Alt + B  /  Alt + F    ·    按词后退 / 按词前进
+Ctrl + XX    ·    在行首与光标位置之间来回切换
+
+编辑与删除
+Ctrl + U    ·    删除光标到行首
+Ctrl + K    ·    删除光标到行尾
+Ctrl + W    ·    删除光标前的一个词
+Alt + D    ·    删除光标后的一个词
+Ctrl + Y    ·    粘贴刚才被 Ctrl+U/K/W 删掉的内容
+Ctrl + T    ·    交换光标处与前一个字符
+Alt + T    ·    交换相邻两个词
+Ctrl + L    ·    清屏（等同 clear，但保留当前命令）
+Ctrl + D    ·    删除光标处字符；空行时表示退出登录
+
+历史命令
+↑  /  ↓  或 Ctrl+P / Ctrl+N    ·    上一条 / 下一条历史
+Ctrl + R    ·    反向搜索历史（继续按继续往前找，回车执行）
+Ctrl + G    ·    退出历史搜索，回到原来的输入
+!!    ·    重复上一条命令
+!$    ·    取上一条命令的最后一个参数
+!编号    ·    执行 history 里对应编号的命令
+history | tail -50    ·    看最近 50 条历史
+
+补全
+Tab    ·    补全命令或路径；按两下列出全部候选
+Alt + .  或  Esc .    ·    插入上一条命令的最后一个参数
+
+运行控制
+Ctrl + C    ·    中断当前命令
+Ctrl + Z    ·    把当前命令挂起到后台，再用 bg / fg 恢复
+Ctrl + S  /  Ctrl + Q    ·    暂停输出 / 恢复输出（屏幕像卡住时按 Ctrl+Q）
+Ctrl + D    ·    发送 EOF，结束当前输入
+
+在本程序终端里复制粘贴
+Ctrl + Insert    ·    复制选中内容
+Shift + Insert    ·    粘贴
+
+Linux 常用命令
+
+文件与目录
+pwd    ·    查看当前目录
+ls -lh    ·    列出详细内容
+ls -lah    ·    列出全部（含隐藏）
+cd 目标目录    ·    切换目录
+cd -    ·    回到上一次目录
+cp -r 源目录 目标目录    ·    复制目录
+mv 源路径 目标路径    ·    移动/重命名
+mkdir -p 目录路径    ·    创建多级目录
+rm -i 文件路径    ·    删除文件（确认）
+rm -ri 目录路径    ·    删除目录（确认）
+ln -s 真实路径 链接路径    ·    创建软链接
+du -sh 目录路径    ·    查看目录大小
+du -sh * | sort -rh | head -20    ·    按大小排序看子目录
+
+查看与编辑
+cat 文件路径    ·    查看全文
+less 文件路径    ·    分页查看
+head -n 50 文件路径    ·    查看前 50 行
+tail -f 文件路径    ·    实时跟踪末尾
+tail -n 200 文件路径    ·    查看末尾 200 行
+wc -l 文件路径    ·    行数/字数统计
+vim 文件路径    ·    vim 编辑
+file 文件路径    ·    查看文件类型
+
+搜索与文本处理
+grep -rn "要查找的内容" 目录路径    ·    按内容递归搜索
+grep -rni "要查找的内容" 目录路径    ·    忽略大小写搜索
+grep -rl "要查找的内容" 目录路径    ·    只列出匹配的文件名
+find 目录路径 -name "文件名或通配符"    ·    按文件名查找
+find 目录路径 -type f -mtime +7    ·    查找 7 天前的文件
+find 目录路径 -type f -size +100M    ·    按大小查找
+sed 's/要替换的内容/替换成的内容/g' 文件路径    ·    sed 替换（预览）
+sed -i 's/要替换的内容/替换成的内容/g' 文件路径    ·    sed 替换（直接改文件）
+sed -i '/要删除的内容/d' 文件路径    ·    sed 删除含某内容的行
+awk '{print $1}' 文件路径    ·    awk 取某一列
+sort 文件路径 | uniq -c | sort -rn    ·    去重计数
+sed -i '指定行号i\要插入的内容' 文件路径    ·    列转行/按行号插入
+
+权限与属主
+chmod -R 755 路径    ·    修改权限（递归）
+chmod +x 文件路径    ·    仅文件加执行位
+chown 用户名:组名 路径    ·    修改属主与属组
+chown -R 用户名:组名 目录路径    ·    修改属主（递归）
+id    ·    查看当前用户
+ls -l 文件路径    ·    查看文件的权限与属主
+
+压缩与解压
+tar -czf 压缩包名.tar.gz 目录路径    ·    tar 打包压缩
+tar -xzf 压缩包.tar.gz -C 目标目录    ·    tar 解压
+tar -tzf 压缩包.tar.gz    ·    tar 查看内容
+zip -r 压缩包名.zip 目录路径    ·    zip 压缩
+unzip 压缩包.zip -d 目标目录    ·    unzip 解压
+
+进程与服务
+ps -ef | grep 进程关键字    ·    查看全部进程
+top    ·    实时资源占用
+kill -9 进程号    ·    结束进程
+pkill -f 进程关键字    ·    按名字杀进程
+systemctl status 服务名    ·    服务状态
+systemctl restart 服务名    ·    重启服务
+systemctl enable 服务名    ·    开机自启
+journalctl -u 服务名 -n 200 --no-pager    ·    查看服务日志
+journalctl -xe    ·    查看系统日志尾部
+ss -tunlp | grep 端口或进程名    ·    查看某服务是否在听端口
+
+网络与端口
+ip addr    ·    查看本机 IP
+ip route    ·    查看路由
+ss -tunlp    ·    查看监听端口
+telnet 目标主机 端口    ·    探测端口连通性
+curl -i "请求地址"    ·    测试 HTTP 接口
+wget -O 保存文件名 "下载地址"    ·    下载文件
+scp 本地文件 用户名@主机:/目标目录    ·    scp 上传
+ssh 用户名@主机    ·    ssh 登录
+nslookup 域名    ·    DNS 解析
+
+磁盘与内存
+df -h    ·    磁盘使用率
+free -m    ·    内存使用
+df -i    ·    inode 使用率
+du -ah 目录路径 | sort -rh | head -10    ·    找出最大的 10 个文件
+iostat -x 1 3    ·    查看 IO 状态
+
+用户与登录
+whoami    ·    当前登录用户
+who    ·    在线用户
+last -n 20    ·    最近登录记录
+su - 用户名    ·    切换用户
+sudo 命令    ·    提权执行
+passwd 用户名    ·    改密码
+
+软件包
+yum install -y 软件包名    ·    yum 安装
+yum remove 软件包名    ·    yum 卸载
+yum list installed | grep 软件包名    ·    yum 查询已安装
+apt-get update    ·    apt 更新索引
+apt-get install -y 软件包名    ·    apt 安装
+rpm -qa | grep 软件包名    ·    rpm 查询
+
+系统信息
+uname -a    ·    内核与架构
+cat /etc/os-release    ·    发行版版本
+uptime    ·    运行时长与负载
+date    ·    当前时间与时区
+history | tail -50    ·    历史命令
+crontab -l    ·    定时任务
+
+vi / vim 命令（在 vi 里用）
+:w    ·    保存 :w
+:wq    ·    保存并退出 :wq
+:q!    ·    不保存强制退出 :q!
+:noh    ·    取消搜索高亮 :noh
+:set nu    ·    显示行号 :set nu
+:set paste    ·    粘贴前置位 :set paste
+:set nopaste    ·    关闭粘贴模式 :set nopaste
+:行号    ·    跳到指定行 :行号
+:%s/原内容/新内容/g    ·    全文替换 :%s/原内容/新内容/g
+:s/原内容/新内容/g    ·    当前行替换 :s/原内容/新内容/g
+:g/要删除的内容/d    ·    删除含某内容的行 :g/内容/d
+:normal gg=G    ·    全文自动缩进（回车即执行）
+:!命令    ·    执行 shell 命令 :!命令
+:r 文件名    ·    读取文件到当前行 :r 文件名
+:w 文件名    ·    保存到另一文件 :w 文件名
