@@ -76,11 +76,15 @@ public class Checks extends Application {
                     javafx.scene.layout.BorderPane config = (javafx.scene.layout.BorderPane)tabs.lookup(".home");
                     assert config.getTop() == null;
                     assert !hasLabel(config, "备注") && !hasLabel(config, "会话选项");
-                    assert config.lookup("#terminalFont") != null && config.lookup("#remoteDir") != null;
+                    checkFonts(tabs);
+                    assert config.lookup("#remoteDir") != null;
                     javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(
                             stage.getScene().snapshot(null), null), "png", new java.io.File("build/new-ssh.png"));
                     click(tabs, "取消");
                     assert config.getTop() != null;
+                    click(tabs, "Telnet");
+                    checkFonts(tabs);
+                    click(tabs, "取消");
                     tree.getSelectionModel().select(0);
                     assert hasLabel(config, "备注") && hasLabel(config, "会话选项");
                     System.out.println("New SSH form and existing profile OK");
@@ -90,9 +94,10 @@ public class Checks extends Application {
                     assert tree.getContextMenu().getItems().stream().anyMatch(i -> "删除所选".equals(i.getText()));
                     tabs.applyCss();
                     tabs.layout();
-                    ComboBox<?> font = (ComboBox<?>)tabs.lookup("#terminalFont");
-                    assert font != null && !font.isEditable() && "新宋体".equals(font.getValue());
-                    assert font.getItems().size() > 1;
+                    checkFonts(tabs);
+                    Profile legacy = new Profile().set("type", "SSH").set("font", "Legacy Mono");
+                    Editor defaults = new Editor(vault.snapshot(), legacy, true);
+                    assert defaults.apply() && "Legacy Mono".equals(legacy.get("font"));
                     assert tabs.lookup("#localDir") != null && tabs.lookup("#remoteDir") != null;
                     assert tabs.lookupAll(".button").stream().noneMatch(n -> n instanceof Button && "跳板机".equals(((Button)n).getText()));
                     javax.imageio.ImageIO.write(javafx.embed.swing.SwingFXUtils.fromFXImage(
@@ -129,6 +134,15 @@ public class Checks extends Application {
             });
             wait.play();
         });
+    }
+
+    private void checkFonts(TabPane tabs) {
+        tabs.applyCss();
+        tabs.layout();
+        ComboBox<?> font = (ComboBox<?>)tabs.lookup("#terminalFont");
+        assert font != null && !font.isEditable() && "新宋体".equals(font.getValue());
+        assert font.getItems().equals(java.util.Arrays.asList(
+                "新宋体", "Consolas", "Cascadia Mono", "Courier New", "Lucida Console"));
     }
 
     private boolean hasLabel(javafx.scene.Parent pane, String name) {

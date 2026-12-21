@@ -6,8 +6,6 @@ import javafx.stage.FileChooser;
 import javafx.stage.DirectoryChooser;
 import javafx.scene.Node;
 import javafx.scene.Parent;
-import java.awt.GraphicsEnvironment;
-import java.awt.font.FontRenderContext;
 import java.io.File;
 import java.util.*;
 import static remote.UI.*;
@@ -18,22 +16,6 @@ final class Editor {
     private final Profile p;
     private final Form form = new Form();
     private final List<Runnable> reads = new ArrayList<>();
-    private static String[] fonts;
-
-    // Windows may report the same family by either its Chinese or English name.
-    static String[] terminalFonts() {
-        if (fonts != null) return fonts;
-        Set<String> names = new LinkedHashSet<>();
-        names.add("新宋体");
-        FontRenderContext metrics = new FontRenderContext(null, true, true);
-        for (String name : GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(Locale.CHINA)) {
-            if (name.startsWith("@") || name.equalsIgnoreCase("NSimSun")) continue;
-            java.awt.Font f = new java.awt.Font(name, java.awt.Font.PLAIN, 16);
-            if (f.canDisplay('W') && f.getStringBounds("ii", metrics).getWidth() ==
-                    f.getStringBounds("WW", metrics).getWidth()) names.add(name);
-        }
-        return fonts = names.toArray(new String[0]);
-    }
 
     private TextField field(String label, String key, String fallback) {
         TextField text = form.text(label, p.get(key, fallback));
@@ -134,9 +116,9 @@ final class Editor {
             options("打开方式", "open", "标签页", "标签页", "后台标签", "独立窗口", "全屏");
             options("字符集", "encoding", "UTF-8", "UTF-8", "GB18030", "Big5", "ISO-8859-1");
             options("配色", "scheme", "深色", "深色", "浅色");
-            ComboBox<String> fonts = options("终端字体", "font", "新宋体", terminalFonts());
-            fonts.setId("terminalFont");
-            if (!fonts.getItems().contains(fonts.getValue())) fonts.getItems().add(fonts.getValue());
+            // ComboBox can retain a saved value outside the fixed list without scanning system fonts.
+            options("终端字体", "font", "新宋体", "新宋体", "Consolas", "Cascadia Mono",
+                    "Courier New", "Lucida Console").setId("terminalFont");
             options("字号", "size", "15", "12", "13", "14", "15", "16", "18", "20", "22", "24", "28");
         }
         if (p.is("RDP")) {

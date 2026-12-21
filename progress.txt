@@ -1666,3 +1666,55 @@ P2    补窗口与树状态、可撤销开机启动、拖出和停靠、历史�
 【E. 版本控制范围】
 
 本次用户要求将代码提交到远程。提交前本地 master 和实际查询的 origin/master 同为 5239eef5c3143af84b6bdd7d500ca3ce08a37a8e。提交范围为 java8/ 的源码、资源、依赖清单、脚本、测试、说明和根目录三份完整记录。保留 Java 移植前已有的六个 WPF 源码修改在本地。运行包、下载依赖、隔离测试环境、连接库和截图排除。推送结果以提交后重新查询的远程分支 SHA 为准，不在提交前预填成功结论。
+
+================================================================================
+四十七、构建、SSH 首次打开卡顿修复、功能对照与交接（2026-12-18 至 2026-12-20）
+================================================================================
+
+【交接摘要】
+
+本轮起点为 master 的 2fddacbc29ab55b8e1231c83dffa1116860006c5。工作区已完成 JDK 8 构建、固定常用字体、回归测试和 WPF 对照文档。新建 SSH 卡顿已解决。本轮未实施六阶段计划中的新功能。当前交接点是功能评审完成、等待后续开发安排。详细差异与验收条件集中在 java8/PORTING.md，以下 Java 路径均相对 java8/。行号对应这次提交前的工作区，后续移动时按方法名定位。
+
+【A. 已完成的工作，按执行顺序】
+
+01. 阅读根说明、解决方案、原版 SimoleRemote、Java 工程和以往交接记录。找到入口 remote.Main、build.ps1、run.cmd 和七项依赖清单。确认当前路径 E:\Git\SimpleRemote，原版目录拼写未变。
+02. 核对本机 Oracle JDK 1.8.0_181、javac、jar、jfxrt.jar 和 JavaFX 8.0.181-b12。指定 -Jdk 指向本机 JDK，避免 java.exe 与编译器来自不同环境。
+03. 首次构建从 Maven Central 下载。在部分下载变慢时，从阿里云中央仓库镜像获取备选副本。逐项核对 dependencies.txt 锁定的 SHA-256，通过后使用。未改变脚本下载源、依赖版本或校验策略。
+04. 初次执行 build.ps1 -Test -Package。生成主类、清单、JAR，DPAPI、库、配置、文件名、Telnet 和终端检查通过。界面检查两次在 90 秒总时限报 java.lang.AssertionError: Checks timed out。为区分打包和测试，单独运行 -Package。初版 JAR 96669 字节、ZIP 11489503 字节。核对 ZIP 内 13 个文件，用隔离库确认隐藏主窗创建并正常关闭。
+05. 分析发布结构。build.ps1:30–45 每次创建 classes-<GUID>，先将主类和 resources 装入 JAR，后编测试。早期两个编译目录分别有 29 和 26 个 class 文件，差额为测试类。smoke-<GUID> 为验证用临时库和锁，manifest.mf 是打包清单。自动审批拒绝清理该次烟雾测试目录，当前仍在被忽略的 build 下。未触碰用户库。七个依赖单独位于 lib，解释了约 95 KB 主包与约 11 MB 运行包的差距。
+06. 跟踪“＋ 新建”和快速新建到 Main.create、edit、displayEditor、Editor.optionsForType。旧 Editor.java:24–35、137 在 JavaFX Application Thread 上枚举系统字体，逐个比较 ii 与 WW 的字宽。两次 jstack 和独立临时探针定位到 Font.getStringBounds、T2KFontScaler.initNativeScaler、TrueTypeFont.readBlock。采样时 700 次中 699 次处在旧 terminalFonts。Windows 记录 AppHangB1，首次界面探针未跑到结束。
+07. 独立测字体算法。列举 369 个字体家族约 374 毫秒，逐个检测 272451 毫秒，30 个耗时至少 500 毫秒的字体合计 265977 毫秒，最长 19076 毫秒。三字体临时对照首次布局约 141 毫秒。单独试验 JavaFX 字宽测量约 1140 毫秒，枚举与匹配结果不同。所有临时探针均在工程外，未作为产品逻辑。
+08. 用户确认“保留常用字体就行，别的字体不需要”。src/remote/Editor.java 删除两个 AWT 字体导入、静态缓存和 terminalFonts()。114–122 行在共用 optionsForType() 直接给出新宋体、Consolas、Cascadia Mono、Courier New、Lucida Console。保留 terminalFont ID、font 存储键和旧值。无后台扫描、无新增依赖、未修改连接库。
+09. 保留新建 SSH 的局部精简。Editor.java:48–49 判断新建，98–101 只跳过备注和继承行。Main.java:320–354 控制标题与取消恢复，356–366 校验保存并重选。README.md 更新字体范围、原值保留以及默认目录说明。
+10. test/Checks.java:73–100 在 SSH 新建、取消、Telnet 新建、再次取消和旧连接回显时检查字体。139–145 的 checkFonts 断言非编辑、默认值和五项顺序。用模板旧值 Legacy Mono 验证 apply() 后仍保留原值。总时限保持 90 秒。
+11. 执行 build.ps1 -Test -Package，常规检查退出码 0。修复后本地 java8/build/SimpleRemote-JDK8.jar 为 96034 字节，SimpleRemote-JDK8.zip 为 11488961 字节。该 ZIP 生成于后续对照文档更新之前，运行代码为固定五字体版本。
+12. 解压运行包，核对主程序、说明、脚本与依赖。在临时库用实际 JavaFX 按钮和菜单动作计时，含 CSS 与布局。首次 SSH 138.1558 毫秒，再次 55.153 毫秒，菜单 SSH 48.9871 毫秒，Telnet 41.4268 毫秒。验证列表只有五项，旧连接在打开、编辑、保存后保留列表外字体。临时验证用例未加入仓库。耗时是该机器上的单次观测。
+13. 按“先不要动代码”要求完成静态对照。核查原版连接树、会话打开、协议默认值、原生控件、文件菜单、队列、监视与退出；对照 Java Main、Profile、Editor、Connection、Terminal、Screen、Browser、Transfers、Vault 和 Rdp 的实际调用。区分源码确认、已有回环、推断风险及未测真机。未操作生产服务器或真实连接库。
+14. 更新 PORTING.md。第 18 行起为主机和窗口，第 35 行起为终端与认证，第 52 行起为 RDP，第 65 行起为文件管理和风险，第 98 行起为数据与发布，第 127 行起为六阶段计划及验收。核对 28 个相对链接、10 张表。原先约 70%～75% 的估算只供排期，不作为测试通过率。
+15. 本轮交接再次对照 Editor.java:125–126 和 Rdp.java:12–36，更正文档漏列的 1280×720、1600×900 和 15 位色深。实际有 5 种固定分辨率以及自动、全屏，色深 15/16/24/32 位。未修改 RDP 代码，实际生效仍待 Windows 真机。
+16. 2026-12-20 提交前在系统临时目录复制源码、资源、测试、说明、许可证及校验过的 7 个依赖，使用本机 JDK 8u181 运行 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test -Package -Jdk "$env:JAVA_HOME"。更正文档后再跑一次，退出码均为 0。最后一份隔离包主 JAR 96034 字节、ZIP 11492542 字节，含更新后的文档。逐一比对 ZIP 的 13 个条目与输入文件 SHA-256，一致。未覆盖工作区运行包。
+17. 本轮常规测试输出依次为 Windows DPAPI and optional password OK、Vault, profile, RDP and filename checks OK、Telnet loopback OK、Terminal OK 86x22、New SSH form and existing profile OK、Workspace OK。Connection.java:85 仍有弃用提示。当前 Python 3.13.3 环境未配置 AsyncSSH，未重新运行额外 SSH/SFTP 集成脚本。第四十六节中的 8u321 回环结果属于历史验证。
+18. 核对三份根记录原长度、UTF-8 BOM、换行和摘要，按用户要求只在末尾追加。CLAUDE.md 第 24 节记录环境、约定和禁止项，本文记录进度，lessons.md 第 53 节记录故障及规避步骤。未重写历史章节。
+
+【B. 目前停在哪里】
+
+B1. 代码交付边界在 Editor.optionsForType 与 Checks.checkFonts。构建与表单回归通过，之前的超时已解除。现阶段完成的是差异核对和文档交接。用户只要求分析、总结并提交，不把评审建议视作本轮已授权开发的功能。
+B2. 若下一轮优先解决文件可靠性，首查 src/remote/Browser.java:467–509 的 beginEdit / checkEdits、510–515 的 close。worker 每约 2 秒轮询，文件稳定等待 400 毫秒。关闭时直接 shutdownNow，异常会移除监视项。尚未实现待传识别、冲突恢复和退出前确认。再对照 Main.java:80–84、421、437、588–613 的标签移除、独立窗隐藏、关闭其他与真正退出。
+B3. 若优先解决旧库切换，原版起点为 ../SimoleRemote/Core/DatabaseServices.cs:56、71–80。Java Vault.java:25–78 只识别两种 Java 库头，尚无 LiteDB 映射及导入预览。若优先解决 RDP，Main.java:410 调用 Rdp.launch 后直接返回，Rdp.java:39–55 等待外部进程并清理临时文件，尚无内嵌宿主。原版参考 RemoteItems.cs:302–337 及 RemoteControl_rdp.xaml.cs:74、220、253 起的事件处理。
+
+【C. 后续待办与验收条件，按影响分级】
+
+P0-1 文件编辑。验证保存后立即关闭、连续保存、编辑器替换文件、同秒等长冲突、网络中断及恢复。失败后提示具体副本位置，能复核再重试。避免静默停止监视或覆盖他人内容。
+P0-2 传输覆盖。Transfers.java:69–123 使用临时文件再改名，90–92 只复制普通权限位。验证不支持覆盖式改名、磁盘满、断电、断网、权限不足、属主、属组、ACL 及特殊权限，失败保留原件和可恢复副本。
+P0-3 会话退出。检查 Main.stop、Browser.close、Terminal.java:116 和 Connection.java:163，覆盖多标签、独立窗、待传任务、转发、托盘隐藏恢复和真正退出。验证无残留监听、进程或无提示的数据损失。
+P0-4 数据迁移。只读原库副本，处理 Directory、RemoteLink、Setting_rdp、Setting_ssh、Setting_telnet、SshHostKeys、PuttyColor、ProxyServer、Setting_local 及 UserSettings.xml。预览冲突和未支持项，备份目标，核对目录、凭据、收藏、代理与信任记录，验证中断回滚和跨账户失败。
+P0-5 RDP。验证 JDK 8 可用的宿主、凭据处理、前后台标签、独立窗、同会话定位、错误与断开回调、全屏返回、设备重定向、网络及色深。保留系统客户端入口直到替代方式通过验收。
+P1-1 连接树与会话。补剪切、复制、粘贴、目录递归复制、F2、目录回车、Ctrl+Shift+N/R/S/T、一次性后台连接。验证搜索结果删除隐藏子项、右键命中、旧会话参数快照和重复文件标签入口。对新建双入口补填表、非法端口纠正、保存、重启、复制及模板回归。
+P1-2 文件体验。Browser.java:222、321、336、360、399 起的路径、删除、权限、传输和队列需区分本地/远程名称，验证链接与合并目录，补用户组名、逐项结果、可恢复任务、多选取消、整体进度和统计。复验大文件期间刷新与回传延迟、双击误传、排序精度及收藏逐项管理。
+P1-3 认证与配置。验证多格式私钥、移动路径、密码及口令、跳板机变化、长连接保活和断开诊断，补 Telnet 登录体验、配色、编码、输入法、光标、按键、鼠标、CJK 宽度、换行、逐字段继承及重置。保留固定五字体。评估替换弃用 API 前补非 ASCII 口令回归。
+P1-4 系统设置。补图形化数据位置切换及失败回滚，核实多主机默认目录、全局本地与各机远程收藏隔离。
+P2 布局和发布。补目录展开、独立窗口记忆、托盘显隐反馈、开机启动、文件图标、路径历史、关于页单条复制、程序图标和部署说明。复验中文路径、高 DPI、多套 Java 及干净 Windows。拖出停靠等按产品需求单独评估。勿恢复已移除的自动更新或终端命令菜单。
+
+【D. 版本控制交接】
+
+本轮开始前本地与实际查询的 origin/master 一致。拟提交文件为 CLAUDE.md、progress.txt、lessons.md、java8/PORTING.md、java8/README.md、java8/src/remote/Editor.java、java8/test/Checks.java。仅包含本轮源码、测试和文档。临时库、截图、JAR、ZIP、编译目录及依赖缓存由忽略规则排除。提交后通过 git log -1、git ls-remote --heads origin refs/heads/master 和 git status 核对实际提交与工作区，本文不预填尚未生成的提交号。
