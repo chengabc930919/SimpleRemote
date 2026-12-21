@@ -58,7 +58,7 @@ final class Connection implements AutoCloseable {
         public void remove(String h, String t, byte[] k) {}
     }
 
-    private Session ssh(Profile p, String host, int port, boolean gateway) throws Exception {
+    private Session ssh(Profile p, String host, int port, boolean gateway, String route) throws Exception {
         checkOpen();
         JSch jsch = new JSch();
         Pins pins = new Pins(p.endpoint());
@@ -83,11 +83,12 @@ final class Connection implements AutoCloseable {
         s.setConfig("StrictHostKeyChecking", "yes");
         s.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive");
         if (!password.isEmpty()) s.setPassword(password);
-        s.setServerAliveInterval(15000);
+        s.setSocketFactory(new KeepAliveSocket.Factory(route));
+        s.setServerAliveInterval(KeepAliveSocket.IDLE_MS);
         s.setServerAliveCountMax(3);
         try {
             checkOpen();
-            s.connect(18000);
+            s.connect(KeepAliveSocket.CONNECT_MS);
             checkOpen();
             return s;
         } catch (Exception ex) {
@@ -97,21 +98,23 @@ final class Connection implements AutoCloseable {
         }
     }
 
-    private void connect(Profile p) throws Exception {
+    private void connect(Profile p, String protocol) throws Exception {
         p.validate();
         String host = p.get("host");
         int port = p.port();
         Profile gateway = p.jump(vault.snapshot());
         if (gateway != null) {
             gateway.validate();
-            Session tunnel = ssh(gateway, gateway.get("host"), gateway.port(), true);
+            Session tunnel = ssh(gateway, gateway.get("host"), gateway.port(), true, protocol + " 跳板机");
             port = tunnel.setPortForwardingL("127.0.0.1", 0, host, port);
             host = "127.0.0.1";
         }
-        if (p.is("SSH")) ssh(p, host, port, false);
+        String route = protocol + (gateway == null ? " 直连" : " 本地隧道");
+        if (p.is("SSH")) ssh(p, host, port, false, route);
         else if (p.is("Telnet")) {
             TelnetClient t = new TelnetClient("xterm");
             telnet = t;
+            t.setSocketFactory(new KeepAliveSocket.Factory(route));
             t.addOptionHandler(new TerminalTypeOptionHandler("xterm", false, false, true, false));
             t.addOptionHandler(new EchoOptionHandler(false, false, false, true));
             t.addOptionHandler(new SuppressGAOptionHandler(true, true, true, true));
@@ -119,14 +122,13 @@ final class Connection implements AutoCloseable {
             t.setConnectTimeout(15000);
             checkOpen();
             t.connect(host, port);
-            t.setKeepAlive(true);
             checkOpen();
         } else throw new IOException("不支持此连接类型");
     }
 
     void terminal(Profile p, int cols, int rows) throws Exception {
         try {
-            connect(p);
+            connect(p, p.is("SSH") ? "SSH" : "Telnet");
             if (telnet != null) {
                 input = telnet.getInputStream();
                 output = telnet.getOutputStream();
@@ -152,7 +154,7 @@ final class Connection implements AutoCloseable {
     ChannelSftp files(Profile p) throws Exception {
         try {
             if (!p.is("SSH")) throw new IOException("SFTP 需要 SSH 连接");
-            connect(p);
+            connect(p, "SFTP");
             ChannelSftp files = (ChannelSftp)session.openChannel("sftp");
             files.connect(15000);
             checkOpen();

@@ -3,6 +3,7 @@ package remote;
 import java.util.*;
 
 final class Profile {
+    static final String DEFAULT_TERMINAL_SIZE = "18";
     final String id;
     final Properties fields = new Properties();
 

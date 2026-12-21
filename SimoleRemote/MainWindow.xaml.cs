@@ -28,6 +28,8 @@ namespace SimpleRemote
     {
         private Home PART_Home;
         private TaskbarIcon PART_TaskbarIcon;
+        private bool _isExiting;
+        private bool _remoteTabsReleased;
 
         public MainWindow()
         {
@@ -79,6 +81,9 @@ namespace SimpleRemote
         /// <summary>主窗口将被关闭 </summary>
         private void MetroWindow_Closed(object sender, EventArgs e)
         {
+            _isExiting = true;
+            ReleaseRemoteTabsForExit();
+            CloseNotifyIcon();
             foreach (Window win in App.Current.Windows) if (win != this) win.Close();//关闭所有子窗口
 
             PART_Home?.Save();
@@ -93,12 +98,17 @@ namespace SimpleRemote
 
         private void MetroWindow_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
-            if (PART_TaskbarIcon != null)
+            if (!_isExiting && PART_TaskbarIcon != null)
             {
                 e.Cancel = true;
                 Visibility = Visibility.Hidden;
                 PART_TaskbarIcon.ShowBalloonTip("提示：", "应用程序在后台运行", BalloonIcon.Info);
+                return;
             }
+
+            _isExiting = true;
+            ReleaseRemoteTabsForExit();
+            CloseNotifyIcon();
         }
 
         /// <summary>
@@ -114,11 +124,7 @@ namespace SimpleRemote
             ContextMenu menu = new ContextMenu();
             menu.MinWidth = 100;
             MenuItem menuItem = new MenuItem { Header = "退出" };
-            menuItem.Click += (s, e) =>
-            {
-                PART_TaskbarIcon = null;
-                Application.Current.Shutdown(0);
-            };
+            menuItem.Click += (s, e) => ExitApplication();
             menu.Items.Add(menuItem);
             PART_TaskbarIcon.ContextMenu = menu;
 
@@ -142,6 +148,24 @@ namespace SimpleRemote
             PART_TaskbarIcon.CloseBalloon();
             PART_TaskbarIcon.Dispose();
             PART_TaskbarIcon = null;
+        }
+
+        /// <summary>真正退出程序，并统一释放远程连接与托盘资源。</summary>
+        private void ExitApplication()
+        {
+            if (_isExiting) return;
+
+            _isExiting = true;
+            Close();
+        }
+
+        /// <summary>退出时只释放一次全部远程标签。</summary>
+        private void ReleaseRemoteTabsForExit()
+        {
+            if (_remoteTabsReleased) return;
+
+            _remoteTabsReleased = true;
+            CloseRemoteTabs(null);
         }
 
         /// <summary>
@@ -189,7 +213,7 @@ namespace SimpleRemote
                 mainWindow.MainTabControl.IsEnabled = false;
                 await mainWindow.ShowMessageAsync(title, message, style);
                 mainWindow.MainTabControl.IsEnabled = true;
-                if (exit) mainWindow.Close();
+                if (exit) mainWindow.ExitApplication();
             }
         }
 

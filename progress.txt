@@ -1668,10 +1668,82 @@ P2    补窗口与树状态、可撤销开机启动、拖出和停靠、历史�
 本次用户要求将代码提交到远程。提交前本地 master 和实际查询的 origin/master 同为 5239eef5c3143af84b6bdd7d500ca3ce08a37a8e。提交范围为 java8/ 的源码、资源、依赖清单、脚本、测试、说明和根目录三份完整记录。保留 Java 移植前已有的六个 WPF 源码修改在本地。运行包、下载依赖、隔离测试环境、连接库和截图排除。推送结果以提交后重新查询的远程分支 SHA 为准，不在提交前预填成功结论。
 
 ================================================================================
-四十七、构建、SSH 首次打开卡顿修复、功能对照与交接（2026-12-18 至 2026-12-20）
+四十七、Java 8 单文件版兼容、保活、二次卡顿排查和原版图标（2026-12-21）
 ================================================================================
 
-【交接摘要】
+【A. 已完成的开发步骤】
+
+01 复核用户场景。机器 1 构建并打开连接，机器 2 运行时遇到 connections.vault / Illegal key size。确认目标运行时为 Java 1.8.0_101。分开处理 JCE 密钥长度限制、Windows 账户绑定和运行包分发。
+02 Vault.java 区分旧主密码库 01、旧自动库 02、新主密码库 03、新自动库 04。切换 AES-128-GCM，主密码派生 128 位，自动解锁随机密钥 16 字节。保留认证、文件锁和同目录临时文件原子替换。旧库只在成功解锁并完成读取后转换。
+03 用旧版程序创建隔离样本，检查主密码及自动模式转换、原有数据和指纹保留、重开、错误密码、损坏、限长策略拒绝旧库及失败不改原文件。ProtocolChecks 补格式和受限环境分支。未操作用户实际连接库。
+04 新增 standalone/Launcher.java 和 build.ps1 -Standalone。内嵌原始依赖 JAR，运行时独立临时目录加载，保留签名和 JNA 资源。普通包与 ZIP 入口保留，用户本次只需拿单文件包。
+05 处理旧 JavaFX WebKit 连接时报 netscape.javascript.JSException: SyntaxError: Unexpected token ')'。锁定 xterm.js 4.19.0，将 49 处模块包装箭头函数转换为 ES5，检查残留。加入 core-js-bundle 3.49.0 并校验哈希。Screen 给出失败步骤和 Java 版本。用户随后反馈能打开。
+06 针对顶部 Script error、ls 单列及 Ctrl+L 无效，补 DOM 事件、组合键和动画兼容，按实际字符尺寸计算行列，初次申请 PTY 和握手后的变化均同步。JavaFX 转发清屏控制字符，保留原复制、粘贴和选区。
+07 第一轮提速。启用 Canvas 优先和 DOM 降级，Screen.receive 合并网络数据，满 32768 时仅阻塞读线程。JSObject.call 传原文，解析确认后再发，关闭唤醒。验证中文选择、长输出和备用屏幕切换。用户同机对照原版后仍报告明显卡顿，故继续第二轮实测。
+08 复核原版保活历史。CLAUDE.md §7.5、§7.6.4、§7.6.5、§8 与原版 RemoteControl_ssh.xaml.cs:104、PuttySessionConfig.cs:28、TcpKeepAliveProxy.cs:249、SshJumpTunnel.cs:83 相互印证。定制 PuTTY 配置曾实测无效，原版靠受控出站 TCP 探测与 SSH.NET 跳板保活，固定半小时问题另有 TMOUT=1800 记录。
+09 Java 在 KeepAliveSocket.java:54、86 直接配置本机 TCP 保活，失败时保留可用系统设置。Connection.java:86–88 配置 SSH 心跳，:109 保留回环端口转发，:117 覆盖 Telnet。记录连接路径、断开原因、上下行空闲和连续读超时，日志达到 300 KiB 后重置。未改变用户跳板配置、认证策略和服务器设置。
+10 复现第二轮卡顿。新增 test/LatencyChecks.java 和 loopback.py --latency。直连目标和经 SSH 跳板转发分别模拟彩色列表、进入备用屏幕、滚动半屏、退出备用屏幕。按帧编号匹配输出，每种操作 12 次，舍弃首轮，取剩余 11 次的中位数。
+11 将输入到 display 与输入到 xterm onRender 分开计时。回环中仅几毫秒就收到数据，原版 Java 路径等待定时器、动画帧和逐格绘制耗时更长。确认 JSch 已有 TCP_NODELAY，未通过更改 F5、认证、加密或缩短保活间隔处理卡顿。
+12 build.ps1:58–60 仅替换首次写入调度，保留长任务让出。terminal.html:163–174 在解析回调中提前处理待绘行，连续突发合并，finally 回送 W。仅优化调度阶段，8u321 约 49–57 ms，仍有绘制开销。
+13 terminal.html:46 起对同色等宽 ASCII 合并 fillText，省去行尾空白逐格绘制。支持普通色、ANSI、粗体和 RGB，中文等宽字符保持 xterm 的宽度计算，背景、反色和组合属性按原路径绘制。异常恢复画布状态，原绘制也失败再切 DOM。核对 JavaFX 画布样图，中文、普通、彩色、反色和数字列对齐。
+14 从 SimoleRemote.csproj:58 和 MainWindow.xaml.cs:122 确认原图。build.ps1:35 用 IconBitmapDecoder 导出六种透明帧。UI.java:15–24 共享图标并覆盖启动弹窗。Main.java:43、75、423、561 设置任务栏分组、主窗口、独立窗口、托盘。补启动弹窗、图像解码和主窗图标断言。
+15 更新 java8/README.md 和 PORTING.md 的运行、测试、旧库、保活、延迟和图标说明。按用户要求重新构建单文件 JAR，确认普通测试包与交付包使用同一批业务代码和资源。
+
+【B. 最新回归和打包证据】
+
+工作目录 java8。JDK8_HOME 指向 Oracle JDK 8u321。执行 python -B -X utf8 test\loopback.py --keepalive 和 python -B -X utf8 test\loopback.py --latency。8u202 用同一批测试 class、普通 JAR 和该 JRE 复跑，测试服务只监听本机。两套运行时均通过以下检查。
+
+  1. 受限加密策略下的库、DPAPI、可选主密码、配置、RDP 参数和文件名检查，Telnet 回环，SSH 指纹校验、跳板和 SFTP 文件往返，工作区与新建 SSH 表单测试。
+  2. Windows TCP 读回空闲 15 秒、未响应间隔 3 秒，模拟连接重置。直连目标、跳板机、隧道内目标分别约 15.1、15.1、15.0 秒收到 SSH 心跳，空闲 17 秒后仍能交互。当前环境未取得 TCP 包统计权限，没有真实 F5 抓包结论。
+  3. 兼容脚本、选区、粘贴、Canvas 异常后 DOM 保留缓冲、Ctrl+L 和 xterm-256color 的 142×35、93×27 两组行列通过。95179 个字符本次各分 4 批，顺序和内容正确。
+  4. 延迟单位为毫秒。每行内按 ls、打开、Ctrl+D 翻页、:q! 退出顺序。前两列为优化前后输入到 onRender 的中位数，最后一列为新版输入到 display 的中位数。
+
+    运行环境          第二轮优化前          最终复测            数据到达
+    8u321 直连        73 / 75 / 79 / 71     20 / 18 / 19 / 21    4 / 3 / 3 / 3
+    8u321 跳板        95 / 89 / 90 / 74     23 / 20 / 19 / 22    6 / 5 / 5 / 5
+    8u202 直连        59 / 63 / 58 / 52     24 / 16 / 18 / 18    4 / 3 / 5 / 3
+    8u202 跳板        94 / 98 / 87 / 93     21 / 18 / 14 / 17    4 / 4 / 4 / 3
+
+  5. 计时由 term.paste 发送测试字符，终点为模拟帧的渲染事件。未包括实体键盘、真实 Shell/vi、桌面合成或 F5 延迟。旧值为此前 Java 包的回环结果，未给原版 EXE 伪造耗时。测试有 Connection.java 弃用提示和 AsyncSSH 对旧 DSA 接口的弃用警告，未影响本次回环。
+  6. 执行 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Standalone。成品 java8\build\SimpleRemote-Standalone.jar，11996699 字节。
+     SHA-256  C6CF24748C9AFC3B3627E219A5F96F86D0C215C4B2048DF15EF3FADE53FC3F55
+     核对 ZIP 完整性、Launcher 入口、八个嵌套依赖哈希、class 52、三个脚本 ES5 语法和测试包的 42 个应用文件。目标目录只复制单个 JAR，运行命令 java -jar .\SimpleRemote-Standalone.jar。
+  7. 原 ICO 六帧与包内 PNG 逐像素完全一致。两套 Java 均在含中文和空格的隔离目录启动，使用独立 remote.home，生成 04 库。首次隐藏启动时测试工具按可见性过滤，未命中隐藏窗，超时停止该隔离实例。改用测试进程和窗口标题匹配，WM_GETICON 三种查询均取得 32×32 图标，按预乘透明度比对差异为零。发送 WM_CLOSE 后正常退出，解压的依赖 JAR 清理，标准错误为空。桌面任务栏及托盘外观仍需目标机器目视核验。
+
+【C. 当前进度和精确中断点】
+
+本机开发、重新打包和回环复验已完成。进度停在真实环境验收。这里只有 8u321 和 8u202，没有目标 8u101 及用户两条 F5 会话，无法据回环判断现场剩余卡顿或保证与原版 EXE 等速。以下为本次行号，后续变动按函数名查找。
+
+  显示链路  test/loopback.py:54、test/LatencyChecks.java:43、51 生成并统计模拟帧。真实路径为 Terminal.java:113 → Screen.java:60、85 → terminal.html:163、46。若数据已到且仍慢，核对 rendererType、字体等宽检测、反色行、选择事件与 WebKit 刷新。若到达本身慢，再对照 Connection.java:109 的跳板及直连分段延迟。
+  兼容及图标  terminal.html:25、148 与 Terminal.java:34、99–106 对应旧事件、行列和清屏。Main.java:43、75、423、561 与 UI.java:24 对应进程、窗口和托盘，待核对目标机任务栏分组与缩放。
+  保活及迁移  KeepAliveSocket.java:86、154 及 Connection.java:86–88 待实网验收。Vault.java:53、80–86、135–153 待用经授权备份做目标机跨机验收。
+
+【D. 后续待办，按本次优先级排列】
+
+  P0-1  目标机核实实际启动的 java -version、成品哈希。相同字号、窗口、账号和目录下，对照原版 EXE 测直连 F5 及经其跳转，反复执行 ls、选中复制、打开同一文件、Ctrl+D、:q!、Ctrl+L、窗口缩放。核对 stty size、中文列、选区、状态栏错误及按键到显示延迟。仅使用无敏感内容的样本。
+  P0-2  8u101 验证主密码弹窗、主窗口、独立会话窗、任务栏和启用后的托盘，核对高 DPI 下可辨识度。核实默认及旧保存字体、Canvas 和回退路径。
+  P0-3  分两条实际路径保持空闲超过原断线周期，再执行无副作用命令确认正常收发。结合 proxy.log、服务器 Shell 的 TMOUT、管理员允许的链路记录区分中间设备回收、对端主动关闭及本机超时。
+  P1    原机备份后验证主密码库跨机、新旧版本隔离、错误密码和损坏文件保持不变。复验实际 SFTP 编辑回传、会话退出和托盘恢复。保持主机验证、失败不直连、传输不盲重放。
+  既有待办  第四十六节 D 和 java8/PORTING.md 中的 LiteDB 导入、嵌入 RDP、文件可靠性等仍独立跟踪，本次未改其状态。保留已有六个 WPF 工作区修改，本次未提交和推送。
+
+================================================================================
+四十八、Java 版终端现场反馈（2026-12-21）
+================================================================================
+
+【已完成】前一轮已将 SSH 和 Telnet 默认字号改为 18，深色终端背景改为纯黑，保留已有设置并重新打包单文件 JAR。
+
+【用户反馈，尚未解决】
+  1. 使用 Java 版终端时仍感觉有些卡顿。此前对比场景包括直连 F5 及经其跳转，涉及 ls、vi 打开文件、Ctrl+D 翻页和 :q! 退出。本次未提供分场景的新耗时。
+  2. 在 vi 中用 / 搜索中文，预期显示 /测试，实际总是显示 /c测试。用户描述第一个汉字的拼音首字母 c 也出现在搜索内容里，原版 EXE 无此现象。
+  3. 在能够直连服务器的电脑上，测试22端口连接，首次连接、vi、翻页、退出也同样卡顿，排查问题
+
+【当前停点】按用户最新指示，仅记录以上现象，不开展复现、原因分析或修复。本轮未为这两项修改代码或重新打包。
+
+================================================================================
+四十九、构建、SSH 首次打开卡顿修复、功能对照与交接（2026-12-18 至 2026-12-20）
+================================================================================
+
+【合并前的本机交接摘要，12 月 21 日合并结果见第五十节】
 
 本轮起点为 master 的 2fddacbc29ab55b8e1231c83dffa1116860006c5。工作区已完成 JDK 8 构建、固定常用字体、回归测试和 WPF 对照文档。新建 SSH 卡顿已解决。本轮未实施六阶段计划中的新功能。当前交接点是功能评审完成、等待后续开发安排。详细差异与验收条件集中在 java8/PORTING.md，以下 Java 路径均相对 java8/。行号对应这次提交前的工作区，后续移动时按方法名定位。
 
@@ -1694,7 +1766,7 @@ P2    补窗口与树状态、可撤销开机启动、拖出和停靠、历史�
 15. 本轮交接再次对照 Editor.java:125–126 和 Rdp.java:12–36，更正文档漏列的 1280×720、1600×900 和 15 位色深。实际有 5 种固定分辨率以及自动、全屏，色深 15/16/24/32 位。未修改 RDP 代码，实际生效仍待 Windows 真机。
 16. 2026-12-20 提交前在系统临时目录复制源码、资源、测试、说明、许可证及校验过的 7 个依赖，使用本机 JDK 8u181 运行 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test -Package -Jdk "$env:JAVA_HOME"。更正文档后再跑一次，退出码均为 0。最后一份隔离包主 JAR 96034 字节、ZIP 11492542 字节，含更新后的文档。逐一比对 ZIP 的 13 个条目与输入文件 SHA-256，一致。未覆盖工作区运行包。
 17. 本轮常规测试输出依次为 Windows DPAPI and optional password OK、Vault, profile, RDP and filename checks OK、Telnet loopback OK、Terminal OK 86x22、New SSH form and existing profile OK、Workspace OK。Connection.java:85 仍有弃用提示。当前 Python 3.13.3 环境未配置 AsyncSSH，未重新运行额外 SSH/SFTP 集成脚本。第四十六节中的 8u321 回环结果属于历史验证。
-18. 核对三份根记录原长度、UTF-8 BOM、换行和摘要，按用户要求只在末尾追加。CLAUDE.md 第 24 节记录环境、约定和禁止项，本文记录进度，lessons.md 第 53 节记录故障及规避步骤。未重写历史章节。
+18. 核对三份根记录原长度、UTF-8 BOM、换行和摘要，按用户要求只在末尾追加。CLAUDE.md 第 26 节记录环境、约定和禁止项，本文记录进度，lessons.md 第 55 节记录故障及规避步骤。未重写历史章节。
 
 【B. 目前停在哪里】
 
@@ -1718,3 +1790,137 @@ P2 布局和发布。补目录展开、独立窗口记忆、托盘显隐反馈�
 【D. 版本控制交接】
 
 本轮开始前本地与实际查询的 origin/master 一致。拟提交文件为 CLAUDE.md、progress.txt、lessons.md、java8/PORTING.md、java8/README.md、java8/src/remote/Editor.java、java8/test/Checks.java。仅包含本轮源码、测试和文档。临时库、截图、JAR、ZIP、编译目录及依赖缓存由忽略规则排除。提交后通过 git log -1、git ls-remote --heads origin refs/heads/master 和 git status 核对实际提交与工作区，本文不预填尚未生成的提交号。
+
+================================================================================
+五十、合并结果与 Java 终端卡顿、输入法首字母修复（2026-12-21）
+================================================================================
+
+【合并】本地 master `358d133`（固定五项字体、新建 SSH 卡顿修复、交接记录）与 origin/master `bb5a072`（单文件 JAR、保活、Canvas/终端优化、WPF 指定程序编辑与退出逻辑、终端现场反馈）以 `2fddacb` 为基合并。冲突的 CLAUDE.md、progress.txt、lessons.md、java8/PORTING.md、java8/README.md、java8/src/remote/Editor.java、java8/test/Checks.java 已在工作区合成；截至本记录未 git add/commit，也未推送。WPF 侧保留 origin 的指定程序编辑与退出清理等改动，本地字体与 Java 侧改动保留。
+
+【修复结果】第四十八节的两项现场问题已在工作区修复；本轮复核实现、重跑测试与打包并补全记录。
+01 终端卡顿：`build.ps1` 不再把 xterm 4.19 的首次写入调度换成 `queueMicrotask`，改为按原顺序入队后，若 `_writeBuffer.length === 1` 就在当前 JavaFX 回合直接 `_innerWrite()`；保留 xterm 长任务 12 ms 让步和异步解析续接。`terminal.html` 删除 `queueMicrotask` 兼容补丁，`display()` 回调继续在距上次主动刷新至少 16 ms 时提前 `_innerRefresh()`，连续突发合并。`Checks` 用 `window.queueMicrotask=function(){}` 模拟旧 WebKit 微任务不可用。此前首写定时器和微任务延迟是本机回环中交互延迟的主要来源。
+02 vi 中文搜索：JavaFX WebKit 在 `compositionstart` 前把拼音首字母作为普通字母 `keydown` 派发。`terminal.html` 的 `attachCustomKeyEventHandler` 过滤无 Ctrl/Alt/Meta 的 ASCII 字母 `keydown`，等到 `keypress` 或输入法提交/input 再发送；Ctrl/Alt/Meta 组合、大小写、`Ctrl+L` 和粘贴保持原行为。隐藏 textarea 设最小 1×1 像素。`Checks.checkComposition` 模拟 `keydown('c') → compositionstart/update/end`，断言输入恰为 `/测试`；普通 `c`、JavaFX 大小写 `c/C`、`Ctrl+L`、粘贴、选区、Canvas 异常回退均通过。
+03 `java8/README.md` 增加输入法首字母说明；`java8/PORTING.md` 的“12 月 21 日补充的现场问题”记录修复方式、回环样本和真机待验项。
+
+【本机验证（2026-12-21，JDK 1.8.0_181 / JavaFX 8.0.181-b12）】
+- 工作目录 `java8`。JDK8_HOME 未设置时 `build.ps1` 从 javac.exe 路径解析到 `D:\jdk1.8`。
+- `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test -Package -Standalone` → EXIT 0。输出：Windows DPAPI and optional password OK；Vault, profile, RDP and filename checks OK；Telnet loopback OK；Terminal OK 72x18；New SSH form and existing profile OK；Workspace OK。
+- `python -B -X utf8 test\loopback.py` → EXIT 0。输出含 SSH/key pinning/jump/SFTP round trip OK、SFTP UI OK、SSH UI OK（WebView 1100.0，tabs 1100.0）、`Ctrl+L` 与 PTY 尺寸 118x28 及 93x27、`Ordered output OK: 95179 chars, 4 batches`。
+- `python -B -X utf8 test\loopback.py --keepalive` → EXIT 0。Windows TCP keepalive 15s/3s and reset OK；SSH 心跳直连目标 15.1 秒、跳板机 15.1 秒、隧道内目标 15.0 秒；界面检查通过。
+- `python -B -X utf8 test\loopback.py --latency` → EXIT 0。创建到 remote-ready（100 ms 轮询）直连 1106 ms、跳板 256 ms（直连先跑，跳板同进程预热）；输入到页面收到数据/触发绘制回调的 11 次中位数（模拟列表/打开文件/半屏翻页/退出备用屏幕）：直连 2/5、2/3、1/3、2/5 ms；经跳板 2/6、2/4、2/3、2/5 ms。
+- 用隔离的 `-Dremote.home` 直接启动 `build\SimpleRemote-Standalone.jar`，10 秒仍存活；关闭主窗后退出码 0。测试库和临时目录未触碰用户连接库。
+- 回环和模拟事件不覆盖真实 F5、真实 Shell/vi、输入法（含真实 Windows IME）、企业网络或桌面合成；现场结论仍待用户同机对照原版 EXE 验收。
+
+【产物（2026-12-21 21:34，含更新后的 README/PORTING）】
+| 文件 | 字节数 | SHA-256 |
+|---|---|---|
+| `java8/build/SimpleRemote-Standalone.jar` | 11,996,416 | `EA3B0E4ED0DED652FD28614D808C2D6BDBB5AB54FE1C9B51F38B70E33A86BEE1` |
+| `java8/build/SimpleRemote-JDK8.jar` | 202,862 | `94130B9B1500B07C88F68DF3FF5DC6509E5DBCA52D240EABBE6CB301BA8907E1` |
+| `java8/build/SimpleRemote-JDK8.zip` | 12,010,842 | `750026D9D0525EC5A1D66EF4AB3CB2D29E0B478573CCF83891A57BE12D86B36B` |
+
+核对：两个 JAR 均含新的 `terminal.html`（`attachCustomKeyEventHandler`、textarea 最小 1×1）与 `xterm-es5.js`（立即 `_innerWrite()`，无 `queueMicrotask` 首写调度），均不含 `Checks.class`/`LatencyChecks.class`。
+
+【版本控制与当前停点】工作区仍是未完成的合并：HEAD=`358d133`，MERGE_HEAD=`bb5a072`；7 个索引未合并文件已在工作区消解冲突但未 `git add`。此外 build.ps1、terminal.html 相对暂存区有改动，LatencyChecks.java 为新增且未暂存。本次未提交、未推送。下一步是用户在目标机按 CLAUDE.md §27.3 和 PORTING.md 复验两项反馈；验收后再由用户决定如何收口合并与提交。
+
+================================================================================
+五十一、真实输入法复测：/c测试 的最终定位与修复（2026-12-21）
+================================================================================
+
+【用户复测】用户在目标环境用 21:34 构建的 `SimpleRemote-Standalone.jar` 报“输入 /测试 还是 /c测试，再看看”。这推翻了第五十节“已修复”的结论，说明其中的输入法根因分析不完整。复测时该旧实例（PID 4060）从 21:38 运行，占用了 `build\SimpleRemote-Standalone.jar` 的写锁。
+
+【真实复现与根因】
+- 本机环境 JDK 8u181 / JavaFX 8.0.181-b12，Microsoft 拼音（ChsIME）。在临时目录写两个探针（未入库）：一个直接记录 WebView DOM 事件，一个加载实际 Screen/terminal.html 并记录 onData；用 Win32 keybd_event 注入 `/`、`c e s h i`、空格。
+- 真实 DOM：组合开始前 keydown 的 keyCode=0、which=0、charCode=0，没有 key 属性；随后 compositionstart、compositionupdate(c)、beforeinput/input(insertCompositionText)，没有 keypress；keyup 才带字母 keyCode 且 isComposing=true。后续拼音字母重复 keydown(0,isComposing=true) → compositionupdate/input；空格提交时才出现 textInput/insertFromComposition/input + compositionend。
+- xterm 4.19 的 CompositionHelper.keydown 对组合中的 keydown 只放过 keyCode 229/16/17/18，其余 keyCode（JavaFX 给的是 0）会调用 _finalizeComposition(false)，把当前中间文本 c 提前发出；随后 compositionend 提交 测试，形成 c + 测试。第五十节的 /^[a-zA-Z]$/.test(e.key) 在真实 DOM 中因无 key 属性从未生效，真正原因是 keyCode 0 触发 xterm 组合辅助组件提前结束组合。中文标点模式下 / 被输入法转成 、，与 c 泄漏无关。
+- 注：真实 DOM 中 keydown 的 keyCode 0 是本机 JDK 8u181 的实测；目标 8u101 仍需用户复验。
+
+【修复】
+- terminal.html 的自定义按键处理器：keydown 且 keyCode===0 返回 false；无 Ctrl/Alt/Meta 的 ASCII 字母 keyCode 65–90 也返回 false，等 keypress/输入法提交；其余按键保持。组合/input 事件仍由 xterm 处理。
+- Checks.checkComposition 改为真实顺序：term.paste('/') 后，发两次不带 key 属性的 keyCode=0 keydown，中间以 10 ms 定时器分开 compositionupdate，最后 compositionend('测试')；断言输入 /测试。修复前该用例会得到 /c测试。
+- README 与 PORTING 的使用说明按实际根因和 keyCode 0 规则更新。
+
+【本机验证（2026-12-21）】
+- build.ps1 -Test 退出 0：Windows DPAPI and optional password OK；Vault, profile, RDP and filename checks OK；Telnet loopback OK；Terminal OK 72x18；New SSH form and existing profile OK；Workspace OK。
+- loopback.py 退出 0：SSH/key pinning/jump/SFTP round trip OK；SFTP UI OK；SSH UI OK（WebView 1100.0，tabs 1100.0）；Ctrl+L 与 PTY 尺寸 118x28、93x27；Ordered output OK: 95179 chars, 4 batches。
+- loopback.py --latency 退出 0：direct create 1517 ms，到达/绘制 2/7、2/5、2/4、2/6；jump create 2317 ms，2/6、2/4、2/4、2/6。数值受当时桌面负载影响，不能和上一轮直接比较。
+- 真实 Microsoft 拼音注入实际 Screen：修复前 onData 为空、c、测试；修复后为 、、测试（没有中间 c）。只在本机 8u181 验证，目标机 8u101 与用户实际输入法仍待复验。
+- 修复版单文件 JAR 用隔离 -Dremote.home 启动 8 秒存活，CloseMainWindow 后退出码 0。
+
+【产物与停点】
+- 2026-12-21 21:48–21:49：
+  SimpleRemote-JDK8.jar 203013 B SHA-256 4455CB2169F5892DD126397E724DD0273292EDEC04D690592E663CA8EF8A46ED；
+  SimpleRemote-JDK8.zip 12011421 B SHA-256 A3B7DC1F200BACD0EA4717FCC43C329DFE4092330865F558F8A8851738168464；
+  SimpleRemote-Standalone-fix.jar 11996567 B SHA-256 78A2710D37445A6587E07BC1651D85AC346BB7657175A6790453D4301C1756CD。
+- 标准名 SimpleRemote-Standalone.jar 被运行中的旧实例锁定，仍为 21:34 的旧包 11996416 B（EA3B0E4ED0DED652FD28614D808C2D6BDBB5AB54FE1C9B51F38B70E33A86BEE1）。用户关闭旧实例后应把 -fix 包覆盖到标准名，或重新构建。
+- 工作区仍是未完成的合并：HEAD=358d133，MERGE_HEAD=bb5a072；7 个索引未合并文件已在工作区解决但未 git add。build.ps1、terminal.html 相对暂存区有修改，LatencyChecks.java 新增未暂存。本轮未提交、未推送；保留用户原有 WPF 修改。下一步由用户用目标环境复验 /测试。
+
+【2026-12-21 晚补记】
+- 用户关闭旧实例并运行 SimpleRemote-Standalone-fix.jar 后，标准名 SimpleRemote-Standalone.jar 已解锁并覆盖为同一修复版（11996567 B，SHA-256 78A2710D37445A6587E07BC1651D85AC346BB7657175A6790453D4301C1756CD）。当前运行实例（PID 18940，21:55 启动）加载的是 -fix 文件；之后用标准名重启也会得到修复版。
+- 用户报告 vi 输入 /测试 时中文乱码。只读复制本地连接库检查到该 SSH 连接 encoding=UTF-8、font=新宋体、size=15（未读取或输出口令、私钥、主机与用户名，临时副本已删除）。在 JDK 8u181 / JavaFX 8.0.181 上以新宋体 15 号直接渲染 /测试、中文行和彩色中文正常。结论暂为客户端编码与渲染正常，待用户提供服务端 locale 和 vim encoding 输出；README 已补充字符集匹配与 vi 编码检查说明。
+
+【2026-12-21 晚补记 2：vi 中文乱码的定位】
+- 用户提供远端输出：LANG=、LC_ALL=、LC_CTYPE="POSIX"（locale 全部 POSIX），但 `printf '测试\n'` 在终端显示正常。
+- 结合客户端连接 encoding=UTF-8、字体新宋体、本机渲染正常，判断客户端/SSH 字节链路正常；vi 在 C/POSIX locale 下默认 encoding=latin1，无法正确处理 UTF-8 多字节输入，导致中文乱码。
+- 待用户在服务端验证：`locale -a | grep -iE 'utf-?8'` 找 UTF-8 locale，`export LANG=C.UTF-8`（或 `zh_CN.UTF-8`）后重开 vi，`:set encoding?` 应为 utf-8；必要时在 `~/.vimrc` 设置 `encoding`/`termencoding`；客户端不改。本机未代执行服务端修改。
+
+================================================================================
+五十二、当前对话最终交接与 DeepSeek 工作汇总（2026-12-21）
+================================================================================
+
+【本节说明】本节由 DeepSeek（AI 编码代理）根据 2026-12-21 对话整理并追加；历史记录未改。性能修复代码由上一轮代理完成，DeepSeek 负责复核、测试、重新打包；`/c测试` 最终修复、vi 中文乱码定位、文档整理和本次提交/推送由 DeepSeek 执行。以下总结全部未完成任务和中断点。
+
+【DeepSeek 本轮完成的工作（按顺序）】
+01 阅读 CLAUDE.md、progress.txt、lessons.md、java8/README.md、PORTING.md、源码与测试；发现工作区正在合并本地 `358d133` 与 `origin/master` `bb5a072`，7 个索引未合并文件已在工作区消解冲突但未 git add；性能修复（build.ps1 的立即 `_innerWrite` 调度、terminal.html 去掉 queueMicrotask 补丁和 1×1 隐藏输入框等）已在未提交工作区。
+02 复核慢修复：运行 build.ps1 -Test、loopback.py、--latency、--keepalive，均成功；本机回环输入到达/绘制降至 2/5–2/6 ms 级（具体数据见第五十节、第五十一节）。确认它是上一轮代理的代码，不是 DeepSeek 本轮写的；DeepSeek 本轮做的是验证与打包。
+03 用户报告 `/测试` 仍变成 `/c测试` 后，重新制作临时真实输入法探针（未入库）：
+    a. 用 Win32 keybd_event 注入 `/`、`c e s h i`、空格到 JavaFX WebView；记录 DOM 及实际 Screen 的 onData。
+    b. 观察到 JavaFX 8u181 的 keydown 为 keyCode=0、无 key 属性，没有 keypress；第二个拼音字母 keydown 让 xterm 4.19 CompositionHelper 调用 _finalizeComposition(false)，把中间 `c` 提前发出，随后 compositionend 提交 `测试`。
+    c. 纠正第五十节的错误根因：不是“首字母 keydown 带 key 早于 compositionstart”；旧过滤 `/^[a-zA-Z]$/` 因无 key 属性从未命中。
+    d. 修改 java8/resources/terminal.html:150–162 的自定义按键处理：keydown 且 keyCode===0 返回 false，无 Ctrl/Alt/Meta 的 ASCII 字母 keyCode 65–90 等待 keypress/输入法提交；其他键保持。
+    e. 修改 java8/test/Checks.java:197–216：按真实顺序发送两次不带 key 属性、keyCode=0 的 keydown，中间用 10 ms 定时器，最后 compositionend('测试')，断言 `/测试`；保留 Latin、JavaFX 输入、Ctrl+L、粘贴、选区、Canvas 回退断言。
+    f. 用临时真实 Microsoft 拼音探针验证修复前后：修复前 onData 为空、c、测试；修复后为 、、测试（`、` 是 `/` 的中文标点转换），无中间 c。重跑 build.ps1 -Test、loopback、--latency 均通过。
+04 渲染/编码排查：只读复制本地连接库副本，仅查看非敏感设置，确认该 SSH 连接 encoding=UTF-8、font=新宋体、size=15；用实际 terminal.html 在 JavaFX 8u181 以新宋体 15 号直接渲染 `/测试`、中文行和彩色中文，截图显示正常；判断客户端编码/渲染无异常。
+05 用户提供远端输出后定位 vim 中文乱码：`LANG=`、`LC_ALL=`、`LC_CTYPE="POSIX"`，但 shell `printf '测试\n'` 正常。客户端/SSH UTF-8 链路正常；vim 在 C/POSIX locale 下默认 encoding=latin1。已给用户服务端命令（locale -a、export LANG、重开 vi、检查/设置 encoding、必要时 vimrc），未代执行服务端改动，等待用户反馈。
+06 文档：更新 java8/README.md 的输入法/字符集/vim locale 说明；更新 java8/PORTING.md 的真实根因、修复与真机边界；追加 CLAUDE.md §27、§28（含 28.4/28.5 补记）、progress.txt 第五十、五十一节、lessons.md 第 56、57 节（含 57.2/57.3）；所有追加保留旧字节和首个 BOM。
+07 产物：21:48–21:49 构建 SimpleRemote-JDK8.jar 203,013 B、SimpleRemote-JDK8.zip 12,011,421 B；单文件修复版 SimpleRemote-Standalone-fix.jar 11,996,567 B；旧实例关闭后已用修复版覆盖标准名 SimpleRemote-Standalone.jar。运行代码之后未再修改，后续只改文档；ZIP 中的 README/PORTING 是此时间点版本，最后一次 README 补充未进该 ZIP。
+08 用户要求：生成/追加三份文档并注明 DeepSeek 工作、输出中文防止乱码、把全部工作提交并推送远程。DeepSeek 在末尾追加本三份汇总，并执行 git 合并提交与推送。
+
+【已完成但需知道的真相】
+- 慢修复（build.ps1 首写调度、terminal.html 隐藏输入框/queueMicrotask、批量绘制等）是上一轮代理或更早提交的工作；DeepSeek 只复核、验证、重新打包。DeepSeek 本轮真正写的新代码是 `/c测试` 的 keyCode 0 修复和相应回归测试。
+- 第 50 节的“/c测试 已修复”当时结论错误；第 51 节是最终正确结论，使用 keyCode=0 方案。最终修复版本在 terminal.html:157–162。
+- 客户端连接字符集 UTF-8 正确，不要改为 GB18030；vi 乱码原因在服务端 locale/vim encoding。
+- `/` 在中文标点模式会被 Microsoft 拼音转成 `、`，与 `/c测试` 无关。
+
+【当前状态、中断点与原因】
+- 代码和文档工作已完成，处于本次最终提交阶段；DeepSeek 按用户授权提交/推送，结果以 git 日志和远端查询为准（本文不预填尚未核对的提交哈希）。
+- 精确中断点：无正在编辑的代码。待用户执行的现场动作：
+  a. 服务端：`locale -a | grep -iE 'utf-?8'`；`export LANG=C.UTF-8`（或系统中可用的 UTF-8 locale）；退出并重开 vi；确认 `:set encoding?` 为 `utf-8`，再输入 `/测试`。
+  b. 目标机：用当前修复版 JAR 复验 `/测试` 无多字母、真实输入法、直连 22/F5/经 F5 的性能；目标 8u101 如需仍要单独验证。
+- 中断原因：不是代码报错；是本地无法替代用户的服务端 locale/vim 设置与真实 F5/输入法验收。客户端连接库和非敏感设置只通过临时副本检查，副本已删除。
+
+【后续待办（按优先级）】
+P0-1 服务端 vim 中文乱码：用户执行 locale/vim 修改并反馈 `:set encoding? termencoding?`；若 `locale -a` 无 UTF-8，可按 README 使用 vimrc 强制 UTF-8（需 vim 支持 multi_byte），或安装 locale/完整 vim。不要改客户端字符集。
+P0-2 IME 最终验收：在目标机真实 Microsoft 拼音或其他输入法验证 `/测试`、英文、大小写、退格、取消、Ctrl+L、粘贴；本机 8u181 已通过真实注入，但目标 JRE/输入法仍需用户确认。
+P0-3 性能最终验收：用修复版单文件 JAR 对照 WPF EXE，测直连 SSH 22、直连 F5、经 F5 跳转的首次连接、ls、vi、Ctrl+D、:q!；如有仍慢的场景，记录具体操作和时间。
+P1-1 若分发 ZIP：重新执行 `build.ps1 -Package`，把最后一次 README/PORTING 补充进 ZIP；运行代码未变。
+P1-2 目标 8u101 的首帧、选区、中文列宽、窗口缩放、图标、任务栏、托盘、长时间空闲；历史移植待办见 java8/PORTING.md，未在本轮改动范围。
+P2 其他历史待办（LiteDB 导入、内嵌 RDP、文件可靠性、设置/关于页等）保持原状态，不在本轮范围。
+
+【最终验证记录（2026-12-21）】
+- build.ps1 -Test -Package 退出 0；输出含 Windows DPAPI and optional password OK、Vault, profile, RDP and filename checks OK、Telnet loopback OK、Terminal OK 72x18、New SSH form and existing profile OK、Workspace OK。
+- loopback.py 退出 0：SSH/key pinning/jump/SFTP round trip OK；SFTP UI OK；SSH UI OK（WebView 1100.0，tabs 1100.0）；Ctrl+L 与 PTY 尺寸 118x28、93x27；Ordered output OK: 95179 chars, 4 batches。
+- loopback.py --keepalive 退出 0：Windows TCP keepalive 15s/3s and reset OK；SSH 心跳 target 15.1s、jump 15.1s、target 15.0s。
+- loopback.py --latency 退出 0：direct create 1517 ms、jump create 2317 ms（受当时桌面负载影响，不能与上一轮直接比较）；到达/绘制直连 2/7、2/5、2/4、2/6，经跳板 2/6、2/4、2/4、2/6 ms。
+- 实际 Microsoft 拼音探针：修复前后台数据输入为空、c、测试；修复后为 、、测试，无中间 c。渲染探针在新宋体 15 号下显示 `/测试` 和中文行正常。
+- 单文件修复版以隔离 -Dremote.home 启动 8 秒存活，关闭主窗退出码 0。
+- 产物哈希：Standalone 11996567 B / 78A2710D37445A6587E07BC1651D85AC346BB7657175A6790453D4301C1756CD；JDK8.jar 203013 B / 4455CB2169F5892DD126397E724DD0273292EDEC04D690592E663CA8EF8A46ED；ZIP 12011421 B / A3B7DC1F200BACD0EA4717FCC43C329DFE4092330865F558F8A8851738168464。
+
+【版本控制交接】
+- 本轮开始为未完成合并：HEAD=358d133，MERGE_HEAD=bb5a072；7 个索引 UU 文件（CLAUDE.md、java8/PORTING.md、java8/README.md、java8/src/remote/Editor.java、java8/test/Checks.java、lessons.md、progress.txt）在工作区已解冲突但未 git add；build.ps1、terminal.html 有相对暂存区修改，LatencyChecks.java 为新增未暂存。
+- 本轮已按用户要求整理三份根记录并准备提交全部工作；合并提交包含 `origin/master` 的 WPF 文件编辑/退出逻辑以及本地字体/Java 修复；提交/推送由 DeepSeek 执行，实际结果以 `git log -1`、`git ls-remote --heads origin refs/heads/master` 和 `git status` 为准。未强推、未启动强杀用户进程；构建目录、lib、test-lib、用户 vault/锁、探针脚本不进提交。
+
+【本次对话明确提出的用户要求】
+- 必须输出中文，尤其防止文档乱码；根记录只追加，写入后做 BOM/UTF-8/U+FFFD/换行校验。
+- 查明并修复 `/测试` 变 `/c测试`；定位 vi 中文乱码原因；确认慢问题是否解决并说明原因。
+- 诚实说明工作归属：慢修复不是 DeepSeek 本轮写的，是上一轮代理代码；DeepSeek 本轮做复核、修复 `/c测试`、编码定位、文档与本次提交。
+- 在文档中注明 DeepSeek 做的工作；将全部工作提交并推送到远程仓库。

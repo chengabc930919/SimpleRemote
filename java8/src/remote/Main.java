@@ -39,6 +39,10 @@ public class Main extends Application {
     public static void main(String[] args) { launch(args); }
 
     @Override public void start(Stage primary) {
+        try {
+            com.sun.jna.platform.win32.Shell32.INSTANCE.SetCurrentProcessExplicitAppUserModelID(
+                    new com.sun.jna.WString("SimpleRemote.Java8"));
+        } catch (RuntimeException | LinkageError ignored) { /* Stage icons still work without taskbar grouping. */ }
         owner = stage = primary;
         Path path = Paths.get(System.getProperty("remote.home",
                 Paths.get(System.getProperty("user.home"), ".simpleremote8").toString()), "connections.vault");
@@ -68,6 +72,7 @@ public class Main extends Application {
         vault = store;
         java.security.Security.addProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider());
         primary.setTitle("SimpleRemote  ·  远程连接管理");
+        primary.getIcons().setAll(Icons.WINDOWS);
         Properties preferences = vault.snapshot();
         sidebar = sidebar();
         split = new SplitPane(sidebar, home());
@@ -415,6 +420,7 @@ public class Main extends Application {
             String caption = p + (file ? " · SFTP" : "");
             if (window || "独立窗口".equals(p.get("open")) || "全屏".equals(p.get("open"))) {
                 Stage w = new Stage();
+                w.getIcons().setAll(Icons.WINDOWS);
                 windows.add(w);
                 w.setTitle(caption);
                 w.setScene(scene(view, 1000, 670));
@@ -552,14 +558,7 @@ public class Main extends Application {
         if (tray != null) { SystemTray.getSystemTray().remove(tray); tray = null; }
         if (!Boolean.parseBoolean(vault.snapshot().getProperty("tray"))) return;
         try {
-            java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(32, 32, 2);
-            java.awt.Graphics g = image.getGraphics();
-            g.setColor(new java.awt.Color(0x087d82));
-            g.fillRoundRect(0, 0, 32, 32, 8, 8);
-            g.setColor(java.awt.Color.WHITE);
-            g.setFont(new java.awt.Font("Monospaced", 1, 21));
-            g.drawString(">_", 3, 21);
-            g.dispose();
+            java.awt.image.BufferedImage image = javafx.embed.swing.SwingFXUtils.fromFXImage(Icons.TRAY, null);
             java.awt.PopupMenu menu = new java.awt.PopupMenu();
             java.awt.MenuItem show = new java.awt.MenuItem("显示"), exit = new java.awt.MenuItem("退出");
             menu.add(show);

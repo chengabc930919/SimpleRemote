@@ -1,6 +1,6 @@
 # SimpleRemote 功能对照与移植计划
 
-**2026-12-20 · Windows 桌面版**　对照 WPF 原版与 JDK 8 / JavaFX 版，基于提交 `2fddacb` 和工作区已完成的常用字体调整。运行与打包方法见[使用说明](README.md)。
+**2026-12-21 · Windows 桌面版**　对照 WPF 原版与 JDK 8 / JavaFX 版，基于 `358d133` 与 `bb5a072` 两端合并后的源码。运行与打包方法见[使用说明](README.md)。
 
 ## 结论与使用建议
 
@@ -13,7 +13,7 @@
 | 同时管理多台 Windows 服务器 | RDP 由系统客户端独立运行，Java 无法管理其会话 | 依赖内嵌标签、会话定位或统一退出时，继续使用 WPF 版 |
 | 管理老旧设备 | Telnet 需要交互登录，编码和按键选项较少 | 先用目标设备核验登录、中文显示、功能键和窗口尺寸 |
 
-上次评审粗估整体功能覆盖约 **70%～75%**。各功能权重没有统一量化，这个数字仅供规划。下文分别列出源码确认的差异、需要复现的风险和已有测试范围。
+12 月 20 日、合并前的评审粗估整体功能覆盖约 **70%～75%**。各功能权重没有统一量化，这个数字仅供规划。下文分别列出源码确认的差异、需要复现的风险和已有测试范围。
 
 ## 一、主机、目录与窗口
 
@@ -39,10 +39,10 @@
 | 终端与认证 | 定制 PuTTY，密码和私钥模式互斥。选择私钥后保存内容 | JSch、Commons Net 和本地 xterm.js。可显示密码，SSH 密码留空时询问。私钥保存文件路径，可询问口令，也允许填写密码。移动私钥或换电脑后需核对路径 |
 | 跳板机 | 多台、指定或跟随默认。指定项被删后可回退到默认，找不到默认时可能直连 | SSH、SFTP 和 Telnet 都可经 SSH 跳板机。支持跳板机私钥。找不到指定项或默认项会阻止连接，建议保留该保护 |
 | 主机信任 | PuTTY 主机密钥记录存入旧库 | 目标和跳板机分别按真实地址与端口固定 SHA-256 指纹。变化时拒绝连接，可在设置中查看和忘记。迁移时须核实旧记录 |
-| 保活与诊断 | SSH、SFTP 使用本机 TCP 转发及逐套接字保活，提供诊断日志 | SSH 保活间隔 15 秒，最大未回应次数设为 3。Telnet 启用系统 TCP 保活。终端可手动重连，缺少同等网络诊断。需在 VPN、NAT 和企业网关后长时间验证 |
+| 保活与诊断 | SSH、SFTP 使用本机 TCP 转发及逐套接字保活，提供诊断日志 | 本机出站套接字含 Telnet 在空闲 15 秒后探测，未应答每 3 秒重试。SSH/SFTP 另有 15 秒 JSch 心跳，未回应上限 3 次。诊断见 `%TEMP%\SimpleRemote8\proxy.log`。需实测长时间空闲，跳板至目标的 TCP 由跳板机控制 |
 | Telnet | 表单可保存账号并向 PuTTY 传递参数，自动登录效果取决于设备 | 通过终端交互登录，缺少用户名和密码字段。需实测设备协商、回显及尺寸同步。Telnet 为明文协议 |
-| 字体与字号 | 枚举系统等宽字体，重置值为 Consolas、12 号，字号 8～32 | 固定新宋体、Consolas、Cascadia Mono、Courier New、Lucida Console。默认新宋体、15 号，提供 12～28 的部分字号。保留已有字体值，不再扫描系统字体 |
-| 配色与字符集 | 多套 PuTTY 配色，支持系统编码列表 | 深色、浅色两套，编码可选 UTF-8、GB18030、Big5、ISO-8859-1 |
+| 字体与字号 | 枚举系统等宽字体，重置值为 Consolas、12 号，字号 8～32 | 固定新宋体、Consolas、Cascadia Mono、Courier New、Lucida Console。默认新宋体、18 号，提供 12～28 的部分字号。保留已有字体值，不再扫描系统字体 |
+| 配色与字符集 | 多套 PuTTY 配色，支持系统编码列表 | 深色（纯黑背景）、浅色两套，编码可选 UTF-8、GB18030、Big5、ISO-8859-1 |
 | 键鼠与显示 | 可设光标、退格键、Home/End、功能键、数字键盘、鼠标模式、CR/LF 转换、CJK 宽度和 CapsLock 西里尔字符切换 | 缺以上配置入口。已支持 Ctrl+Insert 复制、Shift+Insert 和右键粘贴、多行粘贴确认及行列同步。需复验输入法、Vim、长输出和缩放 |
 
 **字体性能复测**　此前在本机 JDK 8u181 上独立运行旧筛选逻辑，检测 369 个字体家族耗时约 272 秒。改用固定列表后，使用运行包和临时连接库测得首次新建 SSH 到布局完成约 138 毫秒，再次打开约 55 毫秒。两次测量范围不同，数值只代表该机器。
@@ -75,7 +75,7 @@
 | 任务启动 | 上传、下载及添加到队列均进入自动执行流程 | 上传和下载直接提交，“添加到队列”需再点“开始队列” |
 | 任务粒度 | 目录拆成独立任务，可多选取消等待项，显示大小、百分比、失败说明及成功、失败、等待数量 | 整个目录作为一个任务递归传输。已传 KB 随单个文件重新计数，缺整体进度和汇总。可单项取消等待、清记录及日志 |
 | 覆盖与重连 | 原版直接写目标文件，读取远程目录失败时尝试重连并重试 | 覆盖前确认，临时文件传完后再改名。通道失效时下次操作尝试重建。写操作失败后应先核实远端结果 |
-| 外部编辑 | 用系统默认程序打开临时副本。混选目录与文件时拒绝整组编辑，上传报错后仍监视后续保存 | 可选系统编辑或指定程序，混选时跳过目录。避免同一文件重复编辑，回传前检查远端变化。遇到异常会停止该文件的监视并保留副本 |
+| 外部编辑 | 支持系统程序或自定义程序打开临时副本。混选目录与文件时拒绝整组编辑，上传报错后仍监视后续保存 | 可选系统编辑或指定程序，混选时跳过目录。避免同一文件重复编辑，回传前检查远端变化。遇到异常会停止该文件的监视并保留副本 |
 
 ### 文件与会话风险清单
 
@@ -99,7 +99,7 @@
 
 ### 连接库与迁移范围
 
-WPF 使用 LiteDB 4.1.4.0 的 `RemoteItems.db` 和 `UserSettings.xml`。Java 使用 `%USERPROFILE%\.simpleremote8\connections.vault`，支持 AES-GCM 加密、文件锁和原子替换。无主密码时由 Windows 当前账户的 DPAPI 保护密钥，可在设置中启用、更改或取消主密码。跨电脑或账户复制 Java 库前，应在原电脑设置主密码，退出后再复制并验证副本。
+WPF 使用 LiteDB 4.1.4.0 的 `RemoteItems.db` 和 `UserSettings.xml`。Java 使用 `%USERPROFILE%\.simpleremote8\connections.vault`，新库使用 AES-128-GCM、文件锁和原子替换。旧 Java AES-256 库需在支持原密钥长度的运行环境中解锁转换，先备份。无主密码时由 Windows 当前账户的 DPAPI 保护密钥，可在设置中启用、更改或取消主密码。跨电脑或账户复制 Java 库前，应在原电脑设置主密码，退出后再复制并验证副本。
 
 **Java 尚无原版导入入口。** 两版数据文件和启动密码不能直接互换。迁移应覆盖以下九个集合，另行核对 XML 中的窗口、目录展开和系统偏好。
 
@@ -120,7 +120,7 @@ WPF 使用 LiteDB 4.1.4.0 的 `RemoteItems.db` 和 `UserSettings.xml`。Java 使
 | 数据位置 | WPF 可切换本机、当前用户和应用目录。Java 可查看并复制库路径，通过 `-Dremote.home` 指定目录，缺图形化迁移 |
 | 托盘与启动 | Java 可关闭隐藏、恢复和退出，缺开机启动、原版托盘单击显隐切换及隐藏提示。部分通知改用弹窗 |
 | 关于页 | 保留 Vim、Shell 快捷键和 Linux 命令文本，可选择复制。缺单条复制按钮、反馈及功能说明。WPF 已停用自动检查更新，独立 AutoUpdate 工具未移植 |
-| 打包 | WPF 以单个 EXE 交付，依赖 .NET Framework。Java 运行包约 11 MB，需保留 `build/SimpleRemote-JDK8.jar`、`lib/` 下 7 个依赖和 `run.cmd`，运行环境需带 JavaFX 和 WebKit 的 Java 8。需复验干净 Windows、中文路径、高 DPI、多套 Java 及程序图标 |
+| 打包 | WPF 以单个 EXE 交付，依赖 .NET Framework。Java 可直接分发 `build/SimpleRemote-Standalone.jar`，另有保留普通 JAR、8 个依赖和启动脚本的 ZIP。运行环境需带 JavaFX 和 WebKit 的 Java 8。窗口、任务栏及托盘使用原版图标，目标 8u101 的高 DPI、分组、中文路径和多套 Java 待验 |
 
 核对入口见 [原版数据服务](../SimoleRemote/Core/DatabaseServices.cs)、[原版用户设置](../SimoleRemote/Core/UserSettings.cs)、[Java 连接库](src/remote/Vault.java)、[配置继承](src/remote/Profile.java)和[打包脚本](build.ps1)。
 
@@ -137,7 +137,20 @@ WPF 使用 LiteDB 4.1.4.0 的 `RemoteItems.db` 和 `UserSettings.xml`。Java 使
 | 5 · 旧库迁移 | P0 原版数据兼容 | 九个集合及 XML 偏好有映射或明确的未导入清单，导入可预览、对账和回滚 |
 | 6 · RDP 与发布 | P0 内嵌会话，P2 部署体验 | 真实 Windows 主机通过第三节场景，保留系统客户端入口直至替代方案通过验收，干净系统完成启动测试 |
 
-**建议保留的 Java 改进**　显式保存与取消、扩展搜索、多选连接、固定常用字体、主机指纹管理、跳板机缺失时阻止连接、多行粘贴确认、传输覆盖提示、临时文件替换和自定义编辑。历史记录提到 WPF 分类矢量图标及指定程序编辑，当前检出的 WPF 文件页只找到“编辑”入口。对照以上述源码版本为准。
+**建议保留的 Java 改进**　显式保存与取消、扩展搜索、多选连接、固定常用字体、主机指纹管理、跳板机缺失时阻止连接、多行粘贴确认、传输覆盖提示、临时文件替换和自定义编辑。12 月 21 日同步的 WPF 代码已包含分类图标、自定义编辑和退出清理逻辑。上一轮关于缺少入口的描述仅适用于合并前的检出版本。
+
+### 12 月 21 日补充的现场问题
+
+**本机复现与修复。** 在 JavaFX 8u181 上，微任务回调延迟可导致首批数据一直未解析；构建脚本改为在 xterm 数据和回调入队后于当前 JavaFX 回合启动解析，保留长输出的 12 ms 让步，并去掉 `queueMicrotask` 兼容补丁。零尺寸的隐藏输入框无法接收按键，现将最小尺寸设为 1 × 1 像素。中文输入多出首字母的问题经真实 Microsoft 拼音与 JavaFX WebView 复现：组合期间的 keydown 为 keyCode 0 且没有 `key` 属性，xterm 4.19 的组合辅助组件会把组合中的非 229 keydown 当作普通按键，在第二个拼音字母到来时提前结束组合并发送中间文本 `c`，随后提交“测试”，形成 `/c测试`。`terminal.html` 现在跳过 keyCode 0 的 keydown，并让无 Ctrl/Alt/Meta 的 ASCII 字母 keydown 等 keypress 或输入法提交；控制键、大小写、`Ctrl+L`、粘贴保持原行为。`Checks.checkComposition` 按该事件顺序复现并断言输入为 `/测试`；真实 Microsoft 拼音注入时页面只向后台数据通道发送 `测试`，不再发送中间的 `c`（中文标点模式下 `/` 可能被输入法转为 `、`）。JavaFX 大小写输入、Ctrl+L 和粘贴检查通过。
+
+**本机回环样本。** 从创建终端到轮询发现 `remote-ready`，先运行的直连耗时 1159 毫秒，同一进程随后运行的跳板耗时 396 毫秒，含界面初始化和 100 毫秒轮询。下表给出各 11 次的中位数，单位为毫秒，斜杠前后分别为发送输入到页面收到数据、触发绘制回调。测试程序见 [LatencyChecks.java](test/LatencyChecks.java)。两条路径的启动条件不同。
+
+| 路径 | 模拟列表 | 打开文件 | 半屏翻页 | 退出备用屏幕 |
+|---|---|---|---|---|
+| 直连 | 1/5 | 1/3 | 1/3 | 1/5 |
+| 经跳板 | 2/6 | 3/5 | 2/3 | 2/6 |
+
+**现场待验。** 本次真实输入法复现与注入只在本机 JavaFX 8u181 完成，不能替代目标机及目标 JRE（记录中为 8u101）。请在相同机器、字号和窗口下对照 WPF EXE，分别测直连 SSH 22 端口、直连 F5 和经 F5 跳转的首次连接、ls、vi、Ctrl+D 与 :q!，并用目标输入法逐字验证 `/测试`、英文、大小写、退格、取消和粘贴。另验 8u101 的首帧、选区、Ctrl+L、中文列宽、窗口缩放、托盘与长时间空闲。回环没有覆盖真实 F5、服务器命令、企业网络或桌面合成。
 
 ### 已有验证与后续复验
 
@@ -149,8 +162,10 @@ WPF 使用 LiteDB 4.1.4.0 的 `RemoteItems.db` 和 `UserSettings.xml`。Java 使
 在 `java8/` 下执行常规检查。安装[使用说明](README.md)中的 Python 测试依赖后，可另行运行 SSH/SFTP 回环检查。
 
 ~~~powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test -Package -Standalone
 python -B -X utf8 test\loopback.py --package
+python -B -X utf8 test\loopback.py --keepalive
+python -B -X utf8 test\loopback.py --latency
 ~~~
 
 测试入口为 [Checks.java](test/Checks.java)、[ProtocolChecks.java](test/ProtocolChecks.java) 和 [loopback.py](test/loopback.py)。历史记录见 [progress.txt](../progress.txt) 和 [lessons.md](../lessons.md)。

@@ -1,14 +1,19 @@
 package remote;
 
 import com.jcraft.jsch.ChannelSftp;
+import com.sun.jna.Function;
+import com.sun.jna.NativeLibrary;
+import com.sun.jna.Pointer;
 import java.io.*;
+import java.lang.reflect.Field;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.crypto.AEADBadTagException;
+import javax.crypto.*;
+import javax.crypto.spec.*;
 
 final class ProtocolChecks {
     private static final AtomicInteger trusted = new AtomicInteger();
@@ -23,10 +28,13 @@ final class ProtocolChecks {
 
     static void run() throws Exception {
         java.security.Security.addProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider());
+        if (System.getenv("SR_TEST_KEEPALIVE") != null) keepAlive();
         Path dir = Files.createTempDirectory("sr-checks");
         Path path = dir.resolve("test.vault");
         char[] first = UUID.randomUUID().toString().toCharArray();
         char[] second = UUID.randomUUID().toString().toCharArray();
+        legacyVault(dir.resolve("old-password.vault"), first);
+        legacyVault(dir.resolve("old-windows.vault"), new char[0]);
         Path auto = dir.resolve("windows.vault");
         String marker = UUID.randomUUID().toString();
         assert !Vault.requiresPassword(auto);
@@ -91,6 +99,85 @@ final class ProtocolChecks {
         catch (AEADBadTagException expected) {}
     }
 
+    private static void legacyVault(Path path, char[] password) throws Exception {
+        boolean locked = password.length != 0;
+        boolean limited = Cipher.getMaxAllowedKeyLength("AES") < 256;
+        try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(path))) {
+            out.writeInt(locked ? 0x53524a01 : 0x53524a02);
+            if (!limited) {
+                java.security.SecureRandom random = new java.security.SecureRandom();
+                byte[] key;
+                if (locked) {
+                    byte[] salt = new byte[16];
+                    random.nextBytes(salt);
+                    out.write(salt);
+                    key = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+                            .generateSecret(new PBEKeySpec(password, salt, 600000, 256)).getEncoded();
+                } else {
+                    key = new byte[32];
+                    random.nextBytes(key);
+                    byte[] blob = com.sun.jna.platform.win32.Crypt32Util.cryptProtectData(key);
+                    out.writeInt(blob.length);
+                    out.write(blob);
+                }
+                byte[] iv = new byte[12];
+                random.nextBytes(iv);
+                out.write(iv);
+                Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, iv));
+                out.write(cipher.doFinal("key.host=trusted\n".getBytes(StandardCharsets.UTF_8)));
+            }
+        }
+        assert Vault.requiresPassword(path) == locked;
+        byte[] original = Files.readAllBytes(path);
+        if (limited) {
+            try (Vault ignored = new Vault(path, password)) { throw new AssertionError("AES limit"); }
+            catch (IOException expected) { assert expected.getMessage().contains("AES-256"); }
+            assert Arrays.equals(original, Files.readAllBytes(path));
+            return;
+        }
+        if (locked) {
+            try (Vault ignored = new Vault(path, new char[]{'x'})) { throw new AssertionError("Password"); }
+            catch (AEADBadTagException expected) {}
+            assert Arrays.equals(original, Files.readAllBytes(path));
+        }
+        try (Vault v = new Vault(path, password)) {
+            assert v.hasPassword() == locked && v.matches(password) == locked;
+            assert "trusted".equals(v.snapshot().getProperty("key.host"));
+        }
+        assert Files.readAllBytes(path)[3] == (locked ? 3 : 4);
+        try (Vault v = new Vault(path, password)) {
+            assert "trusted".equals(v.snapshot().getProperty("key.host"));
+        }
+    }
+
+    // Windows 10 1709+ supports reading the effective TCP_KEEPIDLE and TCP_KEEPINTVL.
+    private static void keepAlive() throws Exception {
+        try (ServerSocket listener = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
+             Socket client = new KeepAliveSocket.Factory("TCP 测试").createSocket("127.0.0.1", listener.getLocalPort());
+             Socket peer = listener.accept()) {
+            assert client.getKeepAlive();
+            Field wrapped = FilterInputStream.class.getDeclaredField("in");
+            wrapped.setAccessible(true);
+            FileDescriptor descriptor = ((FileInputStream)wrapped.get(client.getInputStream())).getFD();
+            Field fd = FileDescriptor.class.getDeclaredField("fd");
+            fd.setAccessible(true);
+            Pointer socket = Pointer.createConstant(Integer.toUnsignedLong(fd.getInt(descriptor)));
+            Function get = NativeLibrary.getInstance("Ws2_32").getFunction("getsockopt", Function.ALT_CONVENTION);
+            for (int option : new int[]{3, 17}) {
+                int[] seconds = new int[1];
+                int rc = get.invokeInt(new Object[]{socket, 6, option, seconds, new int[]{4}});
+                assert rc == 0 && seconds[0] == (option == 3 ? 15 : 3) : option + " = " + seconds[0];
+            }
+            peer.setSoLinger(true, 0);
+            peer.close();
+            client.setSoTimeout(3000);
+            try { client.getInputStream().read(); throw new AssertionError("Expected reset"); }
+            catch (SocketException expected) { assert expected.getMessage().contains("reset"); }
+            System.out.println("Windows TCP keepalive 15s/3s and reset OK");
+        }
+    }
+
     private static void telnet(Vault v) throws Exception {
         try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
              Connection c = new Connection(v, answers)) {
@@ -120,6 +207,7 @@ final class ProtocolChecks {
             c.terminal(p, 90, 30);
             BufferedReader reader = new BufferedReader(new InputStreamReader(c.input, "UTF-8"));
             assert "remote-ready".equals(reader.readLine());
+            if (System.getenv("SR_TEST_KEEPALIVE") != null) Thread.sleep(17000);
             c.output.write("你好\n".getBytes("UTF-8"));
             c.output.flush();
             String reply = reader.readLine();
@@ -134,6 +222,7 @@ final class ProtocolChecks {
         try (Connection c = new Connection(v, answers)) {
             ChannelSftp sftp = c.files(p);
             assert trusted.get() == 2;
+            if (System.getenv("SR_TEST_KEEPALIVE") != null) Thread.sleep(17000);
             Transfers t = new Transfers(sftp, n -> {});
             Path from = dir.resolve("source"), to = dir.resolve("dest");
             Files.createDirectories(from.resolve("empty"));

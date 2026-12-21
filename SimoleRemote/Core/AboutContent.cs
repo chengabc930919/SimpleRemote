@@ -108,7 +108,7 @@ namespace SimpleRemote.Core
 
             section.Lines.Add(AboutLine.Header("已打开的标签"));
             section.Lines.Add(AboutLine.Item("标签右键：关闭其他、关闭全部、为当前服务器打开文件管理"));
-            section.Lines.Add(AboutLine.Item("「关闭全部」后自动回到主页；被关闭的标签会释放连接资源"));
+            section.Lines.Add(AboutLine.Item("关闭标签或退出程序都会释放连接资源；「关闭全部」后自动回到主页"));
 
             section.Lines.Add(AboutLine.Header("终端（SSH / Telnet）"));
             section.Lines.Add(AboutLine.Item("空闲不再掉线：本地 TCP 转发 + 逐 socket 保活（15 秒），不再依赖 PuTTY 自身的保活"));
@@ -119,13 +119,13 @@ namespace SimpleRemote.Core
             section.Lines.Add(AboutLine.Item("FileZilla 式双栏：左侧本地、右侧远程；上下与左右都能拖动分隔"));
             section.Lines.Add(AboutLine.Item("上传 / 下载，支持整个目录（含空的子目录），目标端结构保持原名不变"));
             section.Lines.Add(AboutLine.Item("右键：刷新、新建目录、新建文件、重命名、删除（二次确认）、复制完整路径"));
-            section.Lines.Add(AboutLine.Item("右键：编辑、修改文件权限与属主、添加到队列、上传、下载"));
+            section.Lines.Add(AboutLine.Item("右键：编辑（默认程序）、自定义编辑（指定 exe）、修改文件权限与属主、添加到队列、上传、下载"));
             section.Lines.Add(AboutLine.Item("权限与所有者分两列显示：rwx 权限、用户/组（读不到名字时显示数字）"));
-            section.Lines.Add(AboutLine.Item("点列头排序，任何列都保持「目录在前、文件在后」"));
+            section.Lines.Add(AboutLine.Item("目录、文本、脚本、代码、ZIP、JAR、其他文件使用不同图标；点列头排序仍保持目录在前"));
             section.Lines.Add(AboutLine.Item("传输队列：右键取消排队、清空记录；日志框右键清空日志"));
             section.Lines.Add(AboutLine.Item("传输/删除/重命名/新建之后自动刷新列表"));
             section.Lines.Add(AboutLine.Item("空闲不被动断开：与终端共用同一套保活转发，断线还会自动重连并记日志"));
-            section.Lines.Add(AboutLine.Item("远程文件编辑：下载到本地临时目录→用默认程序打开→每次保存自动上传回原路径"));
+            section.Lines.Add(AboutLine.Item("远程文件编辑：下载到本地临时目录→用默认或指定程序打开→每次保存自动上传回原路径"));
             section.Lines.Add(AboutLine.Item("快捷键：F2 重命名（单个）、Delete 删除（单个或多个）、F5 刷新"));
             section.Lines.Add(AboutLine.Item("Ctrl+点击、Shift+点击 多选；多选后可上传、下载、编辑、删除、复制路径、批量改权限"));
 

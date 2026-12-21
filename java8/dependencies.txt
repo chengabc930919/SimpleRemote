@@ -2,6 +2,7 @@ c474d2eaebc8b7d9ff019d9bec37ede5d8d9a102ceae5fcec39b79cee0402c98 com/github/mwie
 8f6a541c47ac169761c1004e00a82ab4d3ebb1746553dd43d4625f20da288faf commons-net/commons-net/3.12.0/commons-net-3.12.0.jar
 df90bba0fe3cb586b7f164e78fe8f8f4da3f2dd5c27fa645f888100ccc25dd72 commons-io/commons-io/2.20.0/commons-io-2.20.0.jar
 c94b755294bb3ed244c4514335c5770483c2f6581c4b7c3dee8cc13083a36b13 org/webjars/npm/xterm/4.19.0/xterm-4.19.0.jar
+128c830ee8973da68bf6ab8df68b569c4849528907bfe55223edace54cc17e95 org/webjars/npm/core-js-bundle/3.49.0/core-js-bundle-3.49.0.jar
 12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa org/bouncycastle/bcprov-jdk18on/1.87/bcprov-jdk18on-1.87.jar
 b3a9408e7c51e08ef0e3bfcc08f443f6ec0f6191ba8cd7c18d53d2b22e5bdbc0 net/java/dev/jna/jna/5.17.0/jna-5.17.0.jar
 b7e3d46c87bad2eb409b0e704916bcd81206168e357312dfddd0e253679cd9e0 net/java/dev/jna/jna-platform/5.17.0/jna-platform-5.17.0.jar
