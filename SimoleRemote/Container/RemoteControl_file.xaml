@@ -7,6 +7,30 @@
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
              xmlns:local="clr-namespace:SimpleRemote.Container"
              mc:Ignorable="d" d:DesignHeight="660" d:DesignWidth="1060">
+    <modes:BaseRemoteControl.Resources>
+        <DataTemplate x:Key="FileNameCellTemplate">
+            <DockPanel LastChildFill="True">
+                <Viewbox
+                    Width="16"
+                    Height="16"
+                    Margin="0,0,5,0"
+                    ToolTip="{Binding IconToolTip}">
+                    <Path
+                        Width="16"
+                        Height="16"
+                        Data="{Binding IconGeometry}"
+                        Fill="Transparent"
+                        Stroke="{Binding IconBrush}"
+                        StrokeEndLineCap="Round"
+                        StrokeLineJoin="Round"
+                        StrokeStartLineCap="Round"
+                        StrokeThickness="1.4"
+                        Stretch="Uniform" />
+                </Viewbox>
+                <TextBlock VerticalAlignment="Center" Text="{Binding Name}" />
+            </DockPanel>
+        </DataTemplate>
+    </modes:BaseRemoteControl.Resources>
     <Grid x:Name="Grid_Main" Margin="6">
         <Grid.RowDefinitions>
             <RowDefinition Height="*" />
@@ -133,7 +157,7 @@
                     </ListView.ContextMenu>
                     <ListView.View>
                         <GridView>
-                            <GridViewColumn Width="200" Header="名称" DisplayMemberBinding="{Binding Name}" />
+                            <GridViewColumn Width="200" CellTemplate="{StaticResource FileNameCellTemplate}" Header="名称" />
                             <GridViewColumn Width="80" Header="大小" DisplayMemberBinding="{Binding SizeText}" />
                             <GridViewColumn Width="50" Header="类型" DisplayMemberBinding="{Binding TypeText}" />
                             <GridViewColumn Width="90" Header="权限" DisplayMemberBinding="{Binding PermissionText}" />
@@ -226,6 +250,10 @@
                                 Click="RemoteEdit_Click"
                                 Header="编辑" />
                             <MenuItem
+                                x:Name="MenuItem_RemoteCustomEdit"
+                                Click="RemoteCustomEdit_Click"
+                                Header="自定义编辑" />
+                            <MenuItem
                                 x:Name="MenuItem_RemoteRename"
                                 Click="RemoteRename_Click"
                                 Header="重命名" />
@@ -245,7 +273,7 @@
                     </ListView.ContextMenu>
                     <ListView.View>
                         <GridView>
-                            <GridViewColumn Width="200" Header="名称" DisplayMemberBinding="{Binding Name}" />
+                            <GridViewColumn Width="200" CellTemplate="{StaticResource FileNameCellTemplate}" Header="名称" />
                             <GridViewColumn Width="80" Header="大小" DisplayMemberBinding="{Binding SizeText}" />
                             <GridViewColumn Width="50" Header="类型" DisplayMemberBinding="{Binding TypeText}" />
                             <GridViewColumn Width="90" Header="权限" DisplayMemberBinding="{Binding PermissionText}" />

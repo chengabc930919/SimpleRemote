@@ -1082,6 +1082,7 @@ namespace SimpleRemote.Container
                     if (item.IsDirectory) { canEditFiles = false; break; }
                 }
                 MenuItem_RemoteEdit.IsEnabled = canEditFiles;
+                MenuItem_RemoteCustomEdit.IsEnabled = canEditFiles;
                 //复制路径对文件与目录都可用
                 MenuItem_RemoteCopyPath.IsEnabled = canEdit;
             }
@@ -1561,6 +1562,36 @@ namespace SimpleRemote.Container
         /// </summary>
         private void RemoteEdit_Click(object sender, RoutedEventArgs e)
         {
+            OpenSelectedRemoteFilesForEdit(null);
+        }
+
+        /// <summary>选择一个本机 exe，用它打开远程文件的本地编辑副本。</summary>
+        private void RemoteCustomEdit_Click(object sender, RoutedEventArgs e)
+        {
+            Microsoft.Win32.OpenFileDialog dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "选择用于编辑文件的程序",
+                Filter = "可执行程序 (*.exe)|*.exe",
+                CheckFileExists = true,
+                Multiselect = false
+            };
+
+            Window owner = Window.GetWindow(this);
+            bool? result = owner == null ? dialog.ShowDialog() : dialog.ShowDialog(owner);
+            if (result != true) return;
+
+            if (!File.Exists(dialog.FileName) ||
+                !string.Equals(Path.GetExtension(dialog.FileName), ".exe", StringComparison.OrdinalIgnoreCase))
+            {
+                SetStatus("请选择有效的 exe 程序。");
+                return;
+            }
+
+            OpenSelectedRemoteFilesForEdit(dialog.FileName);
+        }
+
+        private void OpenSelectedRemoteFilesForEdit(string editorPath)
+        {
             List<FilePaneItem> selected = GetSelected(List_Remote);
             List<FilePaneItem> targets = new List<FilePaneItem>();
             foreach (FilePaneItem one in selected)
@@ -1581,12 +1612,12 @@ namespace SimpleRemote.Container
             //多个文件就逐个走一遍单文件流程
             foreach (FilePaneItem each in targets)
             {
-                OpenRemoteFileForEdit(each);
+                OpenRemoteFileForEdit(each, editorPath);
             }
         }
 
         /// <summary>把单个远程文件下载到本地临时目录并打开（编辑流程的单文件实现）</summary>
-        private void OpenRemoteFileForEdit(FilePaneItem item)
+        private void OpenRemoteFileForEdit(FilePaneItem item, string editorPath)
         {
             if (item == null || item.IsParent || item.IsDirectory) return;
 
@@ -1626,9 +1657,22 @@ namespace SimpleRemote.Container
 
                 StartEditWatcher();
 
-                Process.Start(new ProcessStartInfo(local) { UseShellExecute = true });
+                if (string.IsNullOrEmpty(editorPath))
+                {
+                    Process.Start(new ProcessStartInfo(local) { UseShellExecute = true });
+                }
+                else
+                {
+                    Process.Start(new ProcessStartInfo(editorPath, QuoteWindowsArgument(local))
+                    {
+                        UseShellExecute = false,
+                        WorkingDirectory = Path.GetDirectoryName(editorPath)
+                    });
+                }
 
-                Log("已下载并在本地打开：" + local);
+                Log(string.IsNullOrEmpty(editorPath)
+                    ? "已下载并使用默认程序打开：" + local
+                    : "已下载并使用 " + editorPath + " 打开：" + local);
                 Log("保存后会自动上传回 " + item.FullPath);
                 SetStatus("正在编辑 " + item.Name + "，保存后自动上传。");
             }
@@ -1637,6 +1681,12 @@ namespace SimpleRemote.Container
                 SetStatus("编辑失败：" + ex.Message);
                 Log("编辑失败 " + item.FullPath + " : " + ex.Message);
             }
+        }
+
+        /// <summary>给 ProcessStartInfo.Arguments 使用的 Windows 路径参数加引号。</summary>
+        private static string QuoteWindowsArgument(string value)
+        {
+            return "\"" + (value ?? string.Empty).Replace("\"", "\\\"") + "\"";
         }
 
         private void StartEditWatcher()
@@ -2270,6 +2320,49 @@ namespace SimpleRemote.Container
     /// <summary>目录列表中的一项（本地与远程共用）</summary>
     public class FilePaneItem
     {
+        private enum PaneItemKind
+        {
+            Directory,
+            Text,
+            Script,
+            Code,
+            ZipArchive,
+            JarArchive,
+            Other
+        }
+
+        private static readonly HashSet<string> TextExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".txt", ".log", ".md", ".markdown", ".rst", ".csv", ".tsv",
+            ".ini", ".cfg", ".conf", ".config", ".properties",
+            ".xml", ".json", ".yaml", ".yml", ".toml"
+        };
+
+        private static readonly HashSet<string> ScriptExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".bat", ".cmd", ".ps1", ".psm1", ".psd1",
+            ".sh", ".bash", ".zsh", ".fish"
+        };
+
+        private static readonly HashSet<string> CodeExtensions = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".cs", ".vb", ".fs", ".fsx", ".java", ".kt", ".kts",
+            ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hxx",
+            ".go", ".rs", ".swift", ".m", ".mm",
+            ".py", ".pyw", ".rb", ".pl", ".pm", ".lua", ".php",
+            ".js", ".jsx", ".ts", ".tsx", ".sql",
+            ".html", ".htm", ".css", ".scss", ".sass", ".less",
+            ".vue", ".svelte", ".xaml"
+        };
+
+        private static readonly Geometry DirectoryGeometry = Geometry.Parse("M 1,5 L 1,3 L 6,3 L 8,5 L 15,5 L 15,14 L 1,14 Z");
+        private static readonly Geometry TextGeometry = Geometry.Parse("M 3,1 L 11,1 L 15,5 L 15,15 L 3,15 Z M 11,1 L 11,5 L 15,5 M 5,8 L 13,8 M 5,11 L 13,11");
+        private static readonly Geometry ScriptGeometry = Geometry.Parse("M 1,2 L 15,2 L 15,14 L 1,14 Z M 4,6 L 7,8 L 4,10 M 9,11 L 13,11");
+        private static readonly Geometry CodeGeometry = Geometry.Parse("M 6,4 L 2,8 L 6,12 M 10,4 L 14,8 L 10,12 M 9,2 L 7,14");
+        private static readonly Geometry ZipGeometry = Geometry.Parse("M 3,1 L 11,1 L 15,5 L 15,15 L 3,15 Z M 11,1 L 11,5 L 15,5 M 7,2 L 9,2 M 7,4 L 9,4 M 7,6 L 9,6 M 7,8 L 9,8 M 6,10 L 10,10 L 10,13 L 6,13 Z");
+        private static readonly Geometry JarGeometry = Geometry.Parse("M 3,1 L 11,1 L 15,5 L 15,15 L 3,15 Z M 11,1 L 11,5 L 15,5 M 11,7 L 11,11 C 11,14 5,14 5,10");
+        private static readonly Geometry OtherGeometry = Geometry.Parse("M 3,1 L 11,1 L 15,5 L 15,15 L 3,15 Z M 11,1 L 11,5 L 15,5");
+
         public string Name { get; set; }
         public string FullPath { get; set; }
         public bool IsDirectory { get; set; }
@@ -2295,7 +2388,59 @@ namespace SimpleRemote.Container
 
         public string TypeText
         {
-            get { return IsParent ? string.Empty : (IsDirectory ? "目录" : "文件"); }
+            get
+            {
+                if (IsParent) return string.Empty;
+                switch (GetItemKind())
+                {
+                    case PaneItemKind.Directory: return "目录";
+                    case PaneItemKind.Text: return "文本";
+                    case PaneItemKind.Script: return "脚本";
+                    case PaneItemKind.Code: return "代码";
+                    case PaneItemKind.ZipArchive: return "ZIP";
+                    case PaneItemKind.JarArchive: return "JAR";
+                    default: return "其他";
+                }
+            }
+        }
+
+        public Geometry IconGeometry
+        {
+            get
+            {
+                switch (GetItemKind())
+                {
+                    case PaneItemKind.Directory: return DirectoryGeometry;
+                    case PaneItemKind.Text: return TextGeometry;
+                    case PaneItemKind.Script: return ScriptGeometry;
+                    case PaneItemKind.Code: return CodeGeometry;
+                    case PaneItemKind.ZipArchive: return ZipGeometry;
+                    case PaneItemKind.JarArchive: return JarGeometry;
+                    default: return OtherGeometry;
+                }
+            }
+        }
+
+        public Brush IconBrush
+        {
+            get
+            {
+                switch (GetItemKind())
+                {
+                    case PaneItemKind.Directory: return Brushes.DarkGoldenrod;
+                    case PaneItemKind.Text: return Brushes.SteelBlue;
+                    case PaneItemKind.Script: return Brushes.SeaGreen;
+                    case PaneItemKind.Code: return Brushes.MediumPurple;
+                    case PaneItemKind.ZipArchive: return Brushes.DarkOrange;
+                    case PaneItemKind.JarArchive: return Brushes.Firebrick;
+                    default: return Brushes.SlateGray;
+                }
+            }
+        }
+
+        public string IconToolTip
+        {
+            get { return IsParent ? "上级目录" : TypeText; }
         }
 
         public string ModifiedText
@@ -2309,6 +2454,32 @@ namespace SimpleRemote.Container
             if (bytes < 1024 * 1024) return (bytes / 1024.0).ToString("0.0") + " KB";
             if (bytes < 1024L * 1024 * 1024) return (bytes / 1024.0 / 1024).ToString("0.0") + " MB";
             return (bytes / 1024.0 / 1024 / 1024).ToString("0.00") + " GB";
+        }
+
+        private PaneItemKind GetItemKind()
+        {
+            if (IsDirectory) return PaneItemKind.Directory;
+
+            string name = (Name ?? string.Empty).Trim();
+            string lowerName = name.ToLowerInvariant();
+            if (lowerName == ".bashrc" || lowerName == ".zshrc" || lowerName == ".profile")
+                return PaneItemKind.Script;
+            if (lowerName == "makefile" || lowerName == "dockerfile")
+                return PaneItemKind.Code;
+            if (lowerName == "readme" || lowerName == "license" || lowerName == ".gitignore" ||
+                lowerName == ".gitattributes" || lowerName == ".editorconfig")
+                return PaneItemKind.Text;
+
+            string extension;
+            try { extension = Path.GetExtension(name); }
+            catch { extension = string.Empty; }
+
+            if (string.Equals(extension, ".zip", StringComparison.OrdinalIgnoreCase)) return PaneItemKind.ZipArchive;
+            if (string.Equals(extension, ".jar", StringComparison.OrdinalIgnoreCase)) return PaneItemKind.JarArchive;
+            if (ScriptExtensions.Contains(extension)) return PaneItemKind.Script;
+            if (CodeExtensions.Contains(extension)) return PaneItemKind.Code;
+            if (TextExtensions.Contains(extension)) return PaneItemKind.Text;
+            return PaneItemKind.Other;
         }
     }
 

@@ -131,6 +131,7 @@ namespace SimpleRemote.Container
                  GC.Collect();
                  GC.SuppressFinalize(this);
              });
+            thread.IsBackground = true;
             thread.Start();
         }
 

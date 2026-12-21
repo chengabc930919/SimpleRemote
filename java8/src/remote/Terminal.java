@@ -18,7 +18,8 @@ final class Terminal extends BorderPane implements AutoCloseable {
     private final ExecutorService sender = Executors.newSingleThreadExecutor(r -> daemon(r, "terminal-input"));
     private final Charset charset;
     private volatile Connection current;
-    private volatile int columns = 80, rows = 24;
+    private int columns = 80, rows = 24;
+    private boolean connected;
     private volatile boolean closed;
 
     Terminal(Vault vault, Profile p) {
@@ -30,10 +31,18 @@ final class Terminal extends BorderPane implements AutoCloseable {
         setTop(new ToolBar(new Label(p.get("type") + "   " + p.endpoint()), new Separator(),
                 status, reconnect, button("复制", this::copy), button("粘贴", this::paste)));
         screen.view.addEventFilter(KeyEvent.KEY_PRESSED, e -> {
-            if (e.getCode() == KeyCode.INSERT && (e.isControlDown() || e.isShiftDown())) {
+            if (e.getCode() == KeyCode.L && e.isControlDown() && !e.isAltDown()
+                    && !e.isShiftDown() && !e.isMetaDown()) {
+                // Send form feed to the remote line editor even on older WebKit builds.
+                event("D\f");
+                e.consume();
+            } else if (e.getCode() == KeyCode.INSERT && (e.isControlDown() || e.isShiftDown())) {
                 if (e.isControlDown()) copy(); else paste();
                 e.consume();
             }
+        });
+        screen.view.addEventFilter(KeyEvent.KEY_TYPED, e -> {
+            if ("\f".equals(e.getCharacter())) e.consume();
         });
         screen.view.setOnContextMenuRequested(e -> { paste(); e.consume(); });
         screen.start(p, this::event, this::connect);
@@ -61,12 +70,15 @@ final class Terminal extends BorderPane implements AutoCloseable {
             columns = Integer.parseInt(dimensions[0]);
             rows = Integer.parseInt(dimensions[1]);
         }
-        Connection c = current;
-        if (c == null || c.output == null) return;
+        if (connected) send(current, msg);
+    }
+
+    private void send(Connection c, String msg) {
+        int cols = columns, lines = rows;
         sender.execute(() -> {
             if (current != c) return;
             try {
-                if (msg.startsWith("R")) c.resize(columns, rows);
+                if (msg.startsWith("R")) c.resize(cols, lines);
                 if (msg.startsWith("D")) {
                     c.output.write(msg.substring(1).getBytes(charset));
                     c.output.flush();
@@ -81,29 +93,31 @@ final class Terminal extends BorderPane implements AutoCloseable {
         status.setText("连接中…");
         Connection c = new Connection(vault, questions);
         current = c;
+        int initialCols = columns, initialRows = rows;
         pool.execute(() -> {
             String reason = "会话已结束";
             try {
-                c.terminal(profile, columns, rows);
+                c.terminal(profile, initialCols, initialRows);
                 Platform.runLater(() -> {
                     if (closed) return;
+                    connected = true;
+                    // A WebView layout change during the handshake could not reach the PTY yet.
+                    if (columns != initialCols || rows != initialRows) send(c, "R");
                     status.setText(profile.is("SSH") ? "已连接" : "已连接 · Telnet 明文传输");
                     screen.view.requestFocus();
-                    screen.engine.executeScript("term.focus()");
+                    screen.focus();
                 });
                 Reader reader = new InputStreamReader(c.input, charset);
                 char[] buf = new char[8192];
                 int n;
-                while (!closed && (n = reader.read(buf)) >= 0) {
-                    String text = new String(buf, 0, n);
-                    ask(() -> { if (!closed) screen.write(text); return null; });
-                }
+                while (!closed && (n = reader.read(buf)) >= 0) screen.receive(buf, n);
             } catch (Exception ex) { reason = error(ex); }
             finally {
                 c.close();
                 String message = reason;
                 Platform.runLater(() -> {
                     if (closed) return;
+                    connected = false;
                     current = null;
                     status.setText("已断开");
                     screen.write("\r\n\r\n" + message.replaceAll("\\p{Cntrl}", " ") + "\r\n");

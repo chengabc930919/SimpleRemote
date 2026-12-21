@@ -137,7 +137,8 @@ final class Editor {
             ComboBox<String> fonts = options("终端字体", "font", "新宋体", terminalFonts());
             fonts.setId("terminalFont");
             if (!fonts.getItems().contains(fonts.getValue())) fonts.getItems().add(fonts.getValue());
-            options("字号", "size", "15", "12", "13", "14", "15", "16", "18", "20", "22", "24", "28");
+            options("字号", "size", Profile.DEFAULT_TERMINAL_SIZE, "12", "13", "14", "15", "16", "18", "20", "22", "24", "28")
+                    .setId("terminalFontSize");
         }
         if (p.is("RDP")) {
             options("屏幕", "resolution", "自动", "自动", "全屏", "1024x768", "1280x720", "1366x768", "1600x900", "1920x1080");

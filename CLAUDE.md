@@ -824,3 +824,49 @@ PuTTY / SftpClient → 127.0.0.1:<转发器端口> → TcpKeepAliveProxy → 真
 3. 禁止跳过主机密钥验证、跳板机不可用时暗中直连、写操作断线后盲目重放、上传失败前先删原件。SFTP 单通道串行，界面更新回到 JavaFX 线程。终端使用本地资源和既有编码桥接。RDP 仍须区分启动外部进程与真正内嵌。
 4. 保持 JDK 8 与 JavaFX 8 兼容，禁止无依据新增依赖、绕过哈希校验、提交本地连接库、私钥、锁、构建产物、依赖缓存或临时测试数据。不能顺手改无关原版代码，不能以强制推送处理远端分叉。
 5. 修改前先查编码和换行。Java 文本严格 UTF-8 无 BOM、LF，编译显式 `-encoding UTF-8`。三份根记录只追加，保留原 BOM 和旧字节。Git 的换行规范化与工作区字节完整性分别验证。每次表单调整要同时测新建、取消、旧连接回显，跨会话改动再做回环测试。
+
+## 24. Java 8 单文件版、F5 会话与原版图标（2026-12-21）
+
+本节更新 §22、§23 涉及的 Java 运行包、连接库、终端和保活约定。旧文中的七个依赖、AES-256 新库、运行时 Base64 终端桥接和仅分发 ZIP 已过时。原版 WPF 及已有主页、文件管理等要求继续按 §13、§22、§23 执行。用户以同机、同配置的原版 EXE 为参照，要求直连 F5 及经其跳转的交互都流畅，打开 JAR 后窗口和任务栏显示原版图标，交付一个可直接运行的 JAR。
+
+### 24.1 组件、版本和职责
+
+| 范围 | 本轮依据 |
+|---|---|
+| 原版对照 | SimpleRemote 1.2.0.0，C#、.NET Framework 4.5、WPF、MahApps.Metro 1.6.0.0、LiteDB 4.1.4.0、SSH.NET 2020.0.2、定制 PuTTY DLL（上游版本未确认）。其余原版构建、COM 和打包版本见 §22.1。本次只读取原版代码、历史记录及 ICO |
+| Windows 构建 | Windows 10 x64 19045，Windows PowerShell 5.1、PresentationCore、Oracle JDK 1.8.0_321，javac 显式 UTF-8、source/target 8，class 52。用 jar 打包，curl.exe 按 dependencies.txt 下载并核对 SHA-256。无需在目标机安装构建工具 |
+| 桌面前端 | JavaFX 8.0.321-b07 Controls、CSS、WebView/WebKit、SwingFXUtils、AWT SystemTray。另测 Oracle JRE 1.8.0_202-b08。目标机 1.8.0_101 需自带 JavaFX/WebKit，精确内核版本随 JRE。终端使用本地 HTML、ES5、xterm.js 4.19.0、core-js-bundle 3.49.0 |
+| 协议和加密 | mwiede JSch 2.28.9（SSH、direct-tcpip、SFTP），Commons Net 3.12.0 与 Commons IO 2.20.0（Telnet），Bouncy Castle bcprov-jdk18on 1.87。RDP 仍调用系统 mstsc.exe，见 §22.1 |
+| 本地存储和互操作 | JDK 8 Properties、NIO、JCE，Windows DPAPI、Shell32、Ws2_32 经 JNA 5.17.0、JNA Platform 5.17.0 访问。协议层与 UI 同进程，无独立 HTTP 后端、REST 接口或数据库服务。Java 连接库与原版 LiteDB 分开 |
+| 验证工具 | Python 3.13.8、AsyncSSH 2.24.2 临时回环服务，Java -ea、JavaFX 图形桌面。Node.js 24.13.1 自带 Acorn 仅验 ES5 语法，Pillow 12.0.0 仅核对图像像素。测试组件不加入八个运行依赖 |
+
+### 24.2 文件、组件、变量和接口命名
+
+- 原版保留 SimoleRemote 目录和 SimpleRemote.* 命名空间，XAML 与 .xaml.cs 同名配对，类、方法、属性 PascalCase，接口前缀 I，字段 _camelCase，局部变量 camelCase，保留 PART_ 和 RemoteControl_ssh 等现有名字。
+- Java 用 4 空格，包 remote 小写，java8/src/remote 和 test 下源文件名与 PascalCase 类型同名，保留 UI、Rdp 等写法。方法、实例字段、参数和局部变量 lowerCamelCase（showWorkspace、lastRead），常量 UPPER_SNAKE_CASE（MAX_PENDING、IDLE_MS）。standalone/Launcher.java 单独用默认包，入口 Launcher，应用入口 remote.Main。
+- Main 管窗口、标签和托盘，UI.Icons 共享图像，Editor 管表单，Profile 管配置和跳板选择，Vault 管加密快照，Connection 管协议与隧道，KeepAliveSocket.Factory 管本机出站套接字，Terminal 管输入与会话生命周期，Screen 管页面和输出流控。Browser、Transfers 和 Rdp 职责见 §22.2。
+- 资源 terminal.html、style.css、commands.txt 用小写，CSS 类和生成资源用短横线（profile-form、xterm-es5.js、logo-32.png），DOM/JavaFX 控件 ID 和 JS 函数变量用 lowerCamelCase（screen、terminalFont、batchText、lastFrame）。保留 xterm 内部符号原名。PowerShell 入口 build.ps1、开关 -Standalone、变量 $startWrite，环境变量 JDK8_HOME、SR_TEST_PORT。Python 文件和函数 snake_case、类 PascalCase、模块常量大写。Java 测试 Checks、ProtocolChecks、LatencyChecks 采用 Java 命名。
+- 数据键沿用 item.<id>.<field>、defaults.<协议>.<field>、key.[主机]:端口、defaultJump 等，字段 lowerCamelCase，协议值与 §22.2 一致。保留旧字段和 UUID 引用。先校验，再 Vault.update 写整份快照，成功后刷新界面。
+- 页面只加载包内资源。Java 调用 init(size,light,font)、display(text)，JavaScript 通过 alert 传 D 加输入原文、R 加十进制列数和行数（逗号分隔）、E 加错误说明、单独 W 表示本批解析完成。按连接字符集转换网络数据。JavaFX 线程只处理 UI，后台读线程等待缓冲，输入和 resize 单线程保序。禁止把远端输出拼进可执行脚本。
+
+### 24.3 运行和维护约定
+
+1. 在 java8 目录执行 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Standalone。交付 build\SimpleRemote-Standalone.jar，使用 java -jar .\SimpleRemote-Standalone.jar。普通 -Test 不会更新单文件包。Launcher 保留 lib/ 下原始签名 JAR，启动解压至独立临时目录，关闭类加载器，正常退出清理依赖。不要把本机库、凭据和测试资源打入包。
+2. 原图为 SimoleRemote/Icon/Logo.ico。构建读取 16、24、32、48、64、128 像素帧并保留透明度。启动对话框、主窗口和独立窗口使用 Stage 图标，托盘用 32 像素帧。进程显式 AppUserModelID 为 SimpleRemote.Java8，设置失败保留窗口图标。系统资源管理器中的 .jar 文件图标由系统关联管理。
+3. 库默认在 %USERPROFILE%\.simpleremote8\connections.vault，可在 -jar 前用 -Dremote.home 指定数据目录。头 0x53524a03 为主密码、04 为 DPAPI 自动解锁，AES-128-GCM，随机 12 字节 IV、128 位认证标签。主密码使用 16 字节随机盐和 PBKDF2WithHmacSHA256 600000 次，自动模式用 DPAPI 保护随机 16 字节密钥。旧头 01、02 仍需支持 AES-256 的运行时，认证、解析并关闭旧输入流后再原子替换。迁移前备份。跨机先在原机设主密码并正常退出，另行复制库，运行包不含用户数据。
+4. SSH 终端以 xterm-256color 和实际行列申请 PTY，握手期间尺寸变化在连接后补发。Ctrl+L 发送 U+000C，保留 Ctrl+Insert、Shift+Insert、右键及多行粘贴确认。Screen 缓冲上限 32768 个 UTF-16 代码单元，一次仅提交一批待确认数据。xterm 初次调度使用微任务，解析完成后距上次主动刷新至少 16 ms 时提前处理待绘行。等宽 ASCII 分段绘制，宽字符、复杂属性和异常保留原生绘制及 DOM 回退。
+5. 原版证据见 §7.5、§7.6.4、§7.6.5、§8 与 TcpKeepAliveProxy.cs。Java 能直接控制出站 Socket，SO_KEEPALIVE 加 SIO_KEEPALIVE_VALS 空闲 15 秒、未响应每 3 秒探测。SSH、SFTP 另有 JSch 15 秒心跳、连续无响应上限 3 次。跳板会话和隧道内目标分别认证和保活。跳板机到目标的底层 TCP 由跳板机控制。Telnet 只加 TCP 保活。默认诊断 %TEMP%\SimpleRemote8\proxy.log，达到 300 KiB 后下次写入重置。
+
+### 24.4 禁止操作及验收约束
+
+- 不得跳过指纹校验、在跳板不可用时静默直连、用自动键入干预远端 Shell、重放未知结果的命令或上传、在新文件成功落地前删除原件。保活不能保证服务器永不主动退出。日志不得包含密码、私钥、会话正文、认证材料或解密快照。
+- 禁止删除、重建、截断或覆盖无法解锁的用户库。禁止无版本、无迁移、无备份与回退方案变更存储格式或原版集合。禁止修改全局 JCE 策略、TCP 注册表、系统 JAR 文件关联或服务器超时策略来掩盖客户端问题。
+- 不得引入不兼容 Java 8 的语法或依赖、绕过八个依赖哈希、拆散签名包、在 JavaFX 线程阻塞网络或等待输出队列。xterm 改版先审查 49 个包装函数、写入调度及私有渲染接口，再验 ES5、普通与复杂样式、Canvas 失效回退、输出顺序、关闭唤醒和交互耗时。
+- 保持中文界面和文档。Java 工程文本用 UTF-8 无 BOM、LF。三份根记录只追加，保留既有 BOM 和换行，校验原前缀哈希、严格 UTF-8 和替换字符。禁止顺带修改原版、用户未提交内容或无关功能，未经本次授权不提交、不推送。
+- 回归入口见 java8/README.md。--keepalive 与 --latency 分开运行，分别检查心跳和显示耗时。最终验收要在目标 8u101 对照同机 EXE，分别核对 F5 直连、经 F5 跳转、实际 vi、选区、长时间空闲及任务栏。回环和静态语法检查不能代替真机。
+
+## 25. Java 终端默认外观与用户反馈（2026-12-21）
+
+SSH 和 Telnet 默认字号为 18，深色背景为纯黑（`#000000`）。已有连接及协议模板中保存的字号和浅色选项继续生效。
+
+用户反馈 Java 版终端仍有轻微卡顿，且在 vi 搜索时输入 `/测试` 总是显示 `/c测试`，原版 EXE 没有多出首字母的现象。两项均保持未解决状态。按用户本次要求仅记录，不分析、不修复。

@@ -4,12 +4,26 @@ import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import javafx.scene.image.Image;
 import javafx.scene.layout.*;
+import javafx.stage.Stage;
 import javafx.stage.Window;
 import java.util.concurrent.*;
 
 final class UI {
     static Window owner;
+    static final class Icons {
+        static final Image[] WINDOWS = java.util.stream.IntStream.of(16, 24, 32, 48, 64, 128)
+                .mapToObj(n -> new Image(UI.class.getResource("/logo-" + n + ".png").toExternalForm()))
+                .toArray(Image[]::new);
+        static final Image TRAY = WINDOWS[2];
+    }
+
+    private static void prepare(Dialog<?> dialog) {
+        if (owner != null && owner.isShowing()) dialog.initOwner(owner);
+        else ((Stage)dialog.getDialogPane().getScene().getWindow()).getIcons().setAll(Icons.WINDOWS);
+    }
+
     static final ExecutorService pool = Executors.newCachedThreadPool(r -> daemon(r, "remote-worker"));
     static Thread daemon(Runnable r, String name) {
         Thread t = new Thread(r, name);
@@ -38,7 +52,7 @@ final class UI {
 
     static void message(String text) {
         Alert a = new Alert(Alert.AlertType.INFORMATION, text, ButtonType.OK);
-        if (owner != null && owner.isShowing()) a.initOwner(owner);
+        prepare(a);
         a.setTitle("SimpleRemote");
         a.setHeaderText(null);
         a.showAndWait();
@@ -46,7 +60,7 @@ final class UI {
 
     static boolean confirm(String title, String text) {
         Alert a = new Alert(Alert.AlertType.CONFIRMATION, text, ButtonType.YES, ButtonType.NO);
-        if (owner != null && owner.isShowing()) a.initOwner(owner);
+        prepare(a);
         a.setTitle("SimpleRemote");
         a.setHeaderText(title);
         a.getDialogPane().setPrefWidth(530);
@@ -58,7 +72,7 @@ final class UI {
 
     static String prompt(String label, String initial) {
         TextInputDialog d = new TextInputDialog(initial);
-        if (owner != null && owner.isShowing()) d.initOwner(owner);
+        prepare(d);
         d.setTitle("SimpleRemote");
         d.setHeaderText(label);
         return d.showAndWait().orElse(null);
@@ -99,7 +113,7 @@ final class UI {
     static boolean dialog(String title, Node body) {
         Dialog<ButtonType> d = new Dialog<>();
         d.setTitle(title);
-        if (owner != null && owner.isShowing()) d.initOwner(owner);
+        prepare(d);
         d.getDialogPane().setContent(body);
         d.getDialogPane().getButtonTypes().addAll(ButtonType.OK, ButtonType.CANCEL);
         d.setResizable(true);

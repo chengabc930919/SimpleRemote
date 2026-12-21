@@ -1,18 +1,148 @@
 <!DOCTYPE html>
 <html><head><meta charset="utf-8">
-<style>html,body,#screen{height:100%;margin:0;overflow:hidden;background:#101b2c}body{box-sizing:border-box;padding:6px}</style>
+<style>html,body,#screen{height:100%;margin:0;overflow:hidden;background:#000000}body{box-sizing:border-box;padding:6px}</style>
 </head><body><div id="screen"></div>
 <script>
-window.onerror=function(m){alert("E"+m)};
+window.onerror=function(m,url,line,col,error){
+    alert("E"+(error&&error.message||m)+(line?" ("+line+":"+(col||0)+")":""));
+};
+// Older JavaFX WebKit builds may expose only the prefixed animation APIs.
+if(!window.requestAnimationFrame){
+    window.requestAnimationFrame=window.webkitRequestAnimationFrame||function(callback){
+        return setTimeout(function(){callback(Date.now())},16);
+    };
+    window.cancelAnimationFrame=window.webkitCancelAnimationFrame||window.clearTimeout;
+}
+if(!window.matchMedia)window.matchMedia=function(){
+    return {matches:false,addListener:function(){},removeListener:function(){}};
+};
+if(!window.devicePixelRatio)window.devicePixelRatio=1;
+if(!Element.prototype.remove)Element.prototype.remove=function(){
+    if(this.parentNode)this.parentNode.removeChild(this);
+};
+// xterm calls these DOM methods on mousemove and keydown.
+function supportLegacyEvents(){
+    if(!window.queueMicrotask)window.queueMicrotask=function(callback){Promise.resolve().then(callback)};
+    if(!Event.prototype.composedPath)Event.prototype.composedPath=function(){
+        var path=[], node=this.target;
+        while(node){path.push(node);node=node.parentNode}
+        if(path[path.length-1]===document)path.push(window);
+        return path;
+    };
+    var keyboard=window.KeyboardEvent?KeyboardEvent.prototype:Event.prototype;
+    if(!keyboard.getModifierState)keyboard.getModifierState=function(name){
+        switch(name){
+            case "Control":return !!this.ctrlKey;
+            case "Shift":return !!this.shiftKey;
+            case "Alt":return !!this.altKey;
+            case "Meta":return !!this.metaKey;
+            case "AltGraph":return !!(this.ctrlKey&&this.altKey&&!this.metaKey);
+            default:return false;
+        }
+    };
+}
+// xterm 4.19 draws each cell individually, including the blank tail of every row.
+// Batch fixed-width ASCII runs. Let xterm handle rich attributes and wide glyphs.
+function batchText(layer){
+    var original=layer.onGridChanged, widths={};
+    function advance(ctx,bold){
+        var font=layer._getFont(bold,false);
+        ctx.font=font;
+        if(widths[font]===undefined){
+            var wide=ctx.measureText("WWWW").width;
+            widths[font]=wide===ctx.measureText("iiii").width && wide===ctx.measureText("    ").width?wide/4:0;
+        }
+        return widths[font];
+    }
+    function paint(line,y,cols){
+        var ctx=layer._ctx, cell=layer._workCell, w=layer._scaledCellWidth;
+        if(!line || !w || !advance(ctx,false))return false;
+        for(var i=0;i<cols;i++){
+            if(line.getBg(i)!==0 || line.isCombined(i))return false;
+            if(line.getFg(i)){
+                line.loadCell(i,cell);
+                if(cell.isInverse()||cell.isUnderline()||cell.isInvisible()||cell.isBlink())return false;
+            }
+        }
+        layer._clearCells(0,y,cols,1);
+        var last=Math.min(cols,line.getTrimmedLength());
+        for(var x=0;x<last;){
+            var code=line.getCodePoint(x);
+            if(code===0 || code===32){x++;continue}
+            line.loadCell(x,cell);
+            if(code>126 || cell.getWidth()!==1){
+                if(cell.getWidth())layer._drawChars(cell,x,y);
+                x+=cell.getWidth()||1;
+                continue;
+            }
+            var start=x++, fg=cell.fg, bold=!!cell.isBold(), step=advance(ctx,bold);
+            if(!step)return false;
+            while(x<last && line.getFg(x)===fg && line.getCodePoint(x)<=126 && line.getWidth(x)===1)x++;
+            var color=cell.getFgColor();
+            if(cell.isFgRGB())ctx.fillStyle="#"+("000000"+color.toString(16)).slice(-6);
+            else if(color<0)ctx.fillStyle=layer._colors.foreground.css;
+            else{
+                if(bold && color<8 && layer._optionsService.rawOptions.drawBoldTextInBrightColors)color+=8;
+                ctx.fillStyle=layer._colors.ansi[color].css;
+            }
+            ctx.save();
+            try{
+                ctx.translate(start*w+layer._scaledCharLeft,y*layer._scaledCellHeight+layer._scaledCharTop+layer._scaledCharHeight);
+                ctx.scale(w/step,1);
+                ctx.fillText(line.translateToString(false,start,x),0,0);
+            }finally{ctx.restore()}
+        }
+        return true;
+    }
+    layer.onGridChanged=function(first,last){
+        var buffer=this._bufferService.buffer, ctx=this._ctx;
+        ctx.save();
+        try{
+            if(this._decorationService._decorations._array.length || this._characterJoinerService._characterJoiners.length ||
+               this._optionsService.rawOptions.minimumContrastRatio!==1)return original.call(this,first,last);
+            ctx.textBaseline="ideographic";
+            if(this._charAtlas)this._charAtlas.beginFrame();
+            for(var y=first;y<=last;y++){
+                if(!paint(buffer.lines.get(buffer.ydisp+y),y,this._bufferService.cols))original.call(this,y,y);
+            }
+        }catch(error){
+            this.onGridChanged=original;
+            original.call(this,first,last);
+        }finally{ctx.restore()}
+    };
+}
 function init(size,light,font){
-    var bg=light?"#f6f8fb":"#101b2c", fg=light?"#13273e":"#dce8f4";
+    supportLegacyEvents();
+    var bg=light?"#f6f8fb":"#000000", fg=light?"#13273e":"#dce8f4";
     document.body.style.background=document.getElementById("screen").style.background=bg;
-    var family=decode(font);
+    var family=font;
     if(family==="新宋体"||family==="NSimSun")family='"新宋体",NSimSun,Consolas';
-    window.term=new Terminal({fontSize:size,fontFamily:family+", monospace",cursorBlink:true,
-        rendererType:"dom",scrollback:5000,theme:{background:bg,foreground:fg,cursor:light?"#006a72":"#53dbc4"}});
     var screenNode=document.getElementById("screen");
-    term.open(screenNode);
+    var customGlyphs=false;
+    try{customGlyphs=new ImageData(1,1).width===1}catch(ignore){}
+    function openTerminal(renderer){
+        window.term=new Terminal({fontSize:size,fontFamily:family+", monospace",cursorBlink:true,
+            rendererType:renderer,customGlyphs:customGlyphs,scrollback:5000,
+            theme:{background:bg,foreground:fg,cursor:light?"#006a72":"#53dbc4"}});
+        term.open(screenNode);
+    }
+    try{
+        openTerminal("canvas");
+        // A WebKit canvas failure can first surface on a later frame. Keep the live buffer.
+        var renderer=term._core._renderService._renderer, render=renderer.renderRows;
+        batchText(renderer._renderLayers[0]);
+        renderer.renderRows=function(start,end){
+            try{render.call(this,start,end)}
+            catch(error){
+                term.options.rendererType="dom";
+                setTimeout(fit,0);
+            }
+        };
+    }catch(error){
+        try{if(window.term)term.dispose()}catch(ignore){}
+        screenNode.textContent="";
+        openTerminal("dom");
+    }
     term.onData(function(data){alert("D"+data)});
     term.onResize(function(s){alert("R"+s.cols+","+s.rows)});
     function fit(){
@@ -20,13 +150,27 @@ function init(size,light,font){
         if(!dims.actualCellWidth||!dims.actualCellHeight||!screenNode.clientWidth)return;
         var cols=Math.floor((screenNode.clientWidth-20)/dims.actualCellWidth);
         var rows=Math.floor(screenNode.clientHeight/dims.actualCellHeight);
-        if(cols>1 && rows>0)term.resize(cols,rows);
+        if(cols>1 && rows>0 && (cols!==term.cols||rows!==term.rows))term.resize(cols,rows);
     }
     window.onresize=fit;
+    fit();
     setTimeout(fit,100);
     term.focus();
 }
-function decode(s){return decodeURIComponent(escape(atob(s)))}
-function display(s){term.write(decode(s))}
-function paste(s){term.paste(decode(s))}
+// JavaFX 8 can defer a WebKit animation frame well past the end of parsing.
+// Flush the first pending frame immediately, but coalesce consecutive bursts.
+var lastFrame=-100;
+function display(s){
+    term.write(s,function(){
+        try{
+            var d=term._core._renderService._renderDebouncer;
+            var now=window.performance && performance.now?performance.now():Date.now();
+            if(d && window.cancelAnimationFrame && d._animationFrame!==undefined && d._rowStart!==undefined && now-lastFrame>=16){
+                window.cancelAnimationFrame(d._animationFrame);
+                lastFrame=now;
+                d._innerRefresh();
+            }
+        }finally{alert("W")}
+    });
+}
 </script></body></html>

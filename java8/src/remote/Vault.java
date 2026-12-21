@@ -12,8 +12,11 @@ import javax.crypto.spec.*;
 
 /** All writes replace a complete authenticated snapshot, including the host pins. */
 final class Vault implements AutoCloseable {
-    private static final int PASSWORD = 0x53524a01;
-    private static final int WINDOWS = 0x53524a02;
+    private static final int LEGACY_PASSWORD = 0x53524a01;
+    private static final int LEGACY_WINDOWS = 0x53524a02;
+    private static final int PASSWORD = 0x53524a03;
+    private static final int WINDOWS = 0x53524a04;
+    private static final int KEY_BITS = 128;
     private static final SecureRandom RNG = new SecureRandom();
     private final Path file;
     private final FileChannel lock;
@@ -25,7 +28,8 @@ final class Vault implements AutoCloseable {
     static boolean requiresPassword(Path file) throws IOException {
         if (Files.notExists(file)) return false;
         try (DataInputStream in = new DataInputStream(Files.newInputStream(file))) {
-            return in.readInt() == PASSWORD;
+            int mode = in.readInt();
+            return mode == PASSWORD || mode == LEGACY_PASSWORD;
         }
     }
 
@@ -42,13 +46,19 @@ final class Vault implements AutoCloseable {
             if (Files.notExists(this.file)) {
                 changePassword(password);
             } else {
+                boolean legacy;
                 try (DataInputStream in = new DataInputStream(Files.newInputStream(this.file))) {
                     mode = in.readInt();
-                    if (mode == PASSWORD) {
+                    legacy = mode == LEGACY_PASSWORD || mode == LEGACY_WINDOWS;
+                    if (legacy && Cipher.getMaxAllowedKeyLength("AES") < 256)
+                        throw new IOException("旧连接库使用 AES-256。请先在支持 AES-256 的 Java 8 上用新版程序打开并转换，再使用此连接库。");
+                    boolean protectedByPassword = mode == PASSWORD || mode == LEGACY_PASSWORD;
+                    int bits = legacy ? 256 : KEY_BITS;
+                    if (protectedByPassword) {
                         keyInfo = new byte[16];
                         in.readFully(keyInfo);
-                        key = derive(password, keyInfo);
-                    } else if (mode == WINDOWS) {
+                        key = derive(password, keyInfo, bits);
+                    } else if (mode == WINDOWS || mode == LEGACY_WINDOWS) {
                         int length = in.readInt();
                         if (length < 1 || length > 65536) throw new IOException("连接库密钥长度异常");
                         keyInfo = new byte[length];
@@ -56,12 +66,14 @@ final class Vault implements AutoCloseable {
                         byte[] raw;
                         try { raw = Crypt32Util.cryptUnprotectData(keyInfo, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN); }
                         catch (RuntimeException ex) { throw new IOException("当前 Windows 账户无法解锁此连接库，请使用原账户和原电脑打开", ex); }
-                        try { key = new SecretKeySpec(raw, "AES"); }
-                        finally { Arrays.fill(raw, (byte)0); }
+                        try {
+                            if (raw.length != bits / 8) throw new IOException("连接库密钥长度异常");
+                            key = new SecretKeySpec(raw, "AES");
+                        } finally { Arrays.fill(raw, (byte)0); }
                     } else throw new IOException("连接库格式不正确");
                     byte[] iv = new byte[12];
                     in.readFully(iv);
-                    long remaining = Files.size(this.file) - (mode == PASSWORD ? 16 : 20) - keyInfo.length;
+                    long remaining = Files.size(this.file) - (protectedByPassword ? 16 : 20) - keyInfo.length;
                     if (remaining < 16) throw new IOException("连接库内容不完整");
                     byte[] encrypted = new byte[Math.toIntExact(remaining)];
                     in.readFully(encrypted);
@@ -69,6 +81,8 @@ final class Vault implements AutoCloseable {
                     try { data.load(new ByteArrayInputStream(plain)); }
                     finally { Arrays.fill(plain, (byte)0); }
                 }
+                // Replace only after authentication, parsing and closing the old file.
+                if (legacy) changePassword(mode == LEGACY_PASSWORD ? password : new char[0]);
             }
         } catch (Exception | LinkageError ex) {
             lock.close();
@@ -76,9 +90,9 @@ final class Vault implements AutoCloseable {
         }
     }
 
-    private static SecretKey derive(char[] password, byte[] salt) throws Exception {
+    private static SecretKey derive(char[] password, byte[] salt, int bits) throws Exception {
         if (password.length == 0) throw new IllegalArgumentException("主密码不能为空");
-        PBEKeySpec spec = new PBEKeySpec(password, salt, 600000, 256);
+        PBEKeySpec spec = new PBEKeySpec(password, salt, 600000, bits);
         try {
             return new SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
                     .generateSecret(spec).getEncoded(), "AES");
@@ -96,7 +110,7 @@ final class Vault implements AutoCloseable {
         SecretKey newKey;
         int nextMode = password.length == 0 ? WINDOWS : PASSWORD;
         if (nextMode == WINDOWS) {
-            byte[] raw = new byte[32];
+            byte[] raw = new byte[KEY_BITS / 8];
             RNG.nextBytes(raw);
             try {
                 next = Crypt32Util.cryptProtectData(raw, WinCrypt.CRYPTPROTECT_UI_FORBIDDEN);
@@ -105,7 +119,7 @@ final class Vault implements AutoCloseable {
         } else {
             next = new byte[16];
             RNG.nextBytes(next);
-            newKey = derive(password, next);
+            newKey = derive(password, next, KEY_BITS);
         }
         write(data, newKey, nextMode, next);
         mode = nextMode;
@@ -115,7 +129,7 @@ final class Vault implements AutoCloseable {
 
     synchronized boolean matches(char[] password) throws Exception {
         return hasPassword() && password.length > 0 &&
-                MessageDigest.isEqual(key.getEncoded(), derive(password, keyInfo).getEncoded());
+                MessageDigest.isEqual(key.getEncoded(), derive(password, keyInfo, KEY_BITS).getEncoded());
     }
 
     private void write(Properties snapshot, SecretKey key, int mode, byte[] info) throws Exception {
